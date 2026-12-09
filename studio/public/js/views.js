@@ -2,7 +2,7 @@
  * Lemo Studio Primary Page Views (Topbar, Profile Hub, Wizard, Bento Workspace & Cards).
  */
 import {
-  activeTarget, currentEpisode, currentProfile, esc, estimateShotPace, findStyle,
+  activeTarget, castPortraitUrl, castStatusInfo, currentEpisode, currentProfile, esc, estimateShotPace, findStyle,
   formatBubbleHtml, formatElapsed, friendlyJobSub, friendlyJobTitle, ic, isRunning,
   progressStepsHtml, speakerOptionsHtml, state, tagBarHtml, totalShotSeconds,
   voiceInfo, voiceSelectHtml, voiceStylePresetsList,
@@ -433,11 +433,27 @@ function styleBlock(p, running) {
 
 function castBlock(p, running) {
   const chars = p.series?.characters || [];
+  const deadCount = chars.filter(c => c.status === 'dead').length;
+  const sub = chars.length
+    ? `${chars.length} ตัวละคร${deadCount ? ` · 💀 ${deadCount}` : ''} · อัปเดตข้าม EP อัตโนมัติ`
+    : 'อัปเดตตัวละครและสถานะข้าม EP อัตโนมัติ';
   return '<section class="block interactive"><div class="block-head"><div class="block-title"><span class="block-icon indigo">' + ic('users') +
-    '</span><div><h2>ตัวละคร &amp; โลกเรื่อง</h2><small>ใช้ต่อเนื่องทุก EP</small></div></div>' +
-    '<button type="button" class="icon-btn" data-action="expand" data-value="cast" title="ขยายแก้รายละเอียดตัวละครและธีม"' + (running ? ' disabled' : '') + '>' + ic('expand') + '</button></div>' +
+    '</span><div><h2>ตัวละคร &amp; โลกเรื่อง</h2><small>' + esc(sub) + '</small></div></div>' +
+    '<button type="button" class="icon-btn" data-action="expand" data-value="cast" title="เปิดแกลเลอรีตัวละคร & Timeline"' + (running ? ' disabled' : '') + '>' + ic('expand') + '</button></div>' +
     '<div class="chip-list">' +
-    (chars.length ? chars.slice(0, 5).map(c => '<span class="chip">' + esc(c.name) + '</span>').join('') : '<span class="chip">ยังไม่มีตัวละคร</span>') +
+    (chars.length
+      ? chars.slice(0, 6).map(c => {
+          const st = castStatusInfo(c.status);
+          const purl = castPortraitUrl(p, c);
+          return '<button type="button" class="chip cast-chip' + (c.status === 'dead' ? ' is-dead' : '') + '" data-action="expand" data-value="cast" title="' + esc(c.name + ' · ' + st.label) + '"' + (running ? ' disabled' : '') + '>' +
+            (purl
+              ? '<img class="cast-chip-img" src="' + esc(purl) + '" alt="">'
+              : '<span class="cast-chip-dot">' + st.emoji + '</span>') +
+            '<span>' + esc(c.name) + '</span>' +
+            (c.locked ? '<span title="ล็อกไว้">🔒</span>' : '') +
+            '</button>';
+        }).join('') + (chars.length > 6 ? '<button type="button" class="chip" data-action="expand" data-value="cast">+' + (chars.length - 6) + '</button>' : '')
+      : '<span class="chip">ยังไม่มีตัวละคร — วาง EP หรือกดสแกนได้เลย</span>') +
     '</div>' +
     '<form class="quick-inline" data-form="quick-char"><input name="name" maxlength="60" placeholder="เพิ่มตัวละครด่วน…" required' + (running ? ' disabled' : '') + '>' +
     '<button type="submit" class="btn sm soft" title="เพิ่มตัวละคร"' + (running ? ' disabled' : '') + '>' + ic('plus') + '</button></form>' +

@@ -7,7 +7,7 @@
   "scripts": {
     "studio": "node studio/server.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:unit": "node --test tests/store-and-prompts.test.mjs",
+    "test:unit": "node --test tests/store-and-prompts.test.mjs tests/cast-engine.test.mjs tests/craft-and-voice.test.mjs",
     "test:py": ".venv/bin/python tests/test_python_pipeline.py"
   },
   "engines": { "node": ">=20" },

@@ -5,13 +5,15 @@ import { randomUUID } from 'node:crypto';
 import { cp, lstat, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  allVoices, atomicJson, cleanCharacters, cleanGlossary, cleanShots, findStyle,
-  makeEpisode, persist, problem, projectDir, ratios, readStudioSettings,
-  shotsDuration, targetOf, text,
+  allVoices, atomicJson, cleanGlossary, cleanShots, findStyle,
+  isSynthVoiceId, makeEpisode, persist, problem, projectDir, ratios,
+  readStudioSettings, shotsDuration, targetOf, text,
 } from '../store.mjs';
+import { applyCastVoiceBindings, applyCharacterUpdates } from '../cast-engine.mjs';
 import {
-  makeAiCinemaArtPrompt, makeDiscussPrompt, makePlanPrompt, makeRepairPrompt, makeShotRevisePrompt,
-  makeSplitChapterPrompt, makeVisualPrompt,
+  makeAiCinemaArtPrompt, makeDiscussPrompt, makeGenerateCastPrompt, makePlanPrompt,
+  makeRepairPrompt, makeShotRevisePrompt, makeSplitChapterPrompt, makeSyncCastPrompt,
+  makeVisualPrompt,
 } from '../prompts.mjs';
 import { getStyleDigest } from '../style-digest.mjs';
 import { writeCinema25dIndex } from '../../core/render/build_cinema25d.mjs';
@@ -25,10 +27,44 @@ import {
 } from './voice.mjs';
 import {
   checkSource, detectVendorLibs, hasCompleteOutput, persistSeriesCastRig,
-  readSourceTextBundle, recoverMisplacedFile, runVisualQA, stageAssets,
-  stagePreviousSource, stageSeriesCastRig, stageStyleEngine,
+  readSourceTextBundle, recoverMisplacedFile, renderCastPortraits, runVisualQA,
+  stageAssets, stagePreviousSource, stageSeriesCastRig, stageStyleEngine,
 } from './qa.mjs';
 import { renderAndMux } from './media.mjs';
+
+export const CHARACTER_UPDATE_SCHEMA = {
+  type: 'object',
+  required: ['name'],
+  properties: {
+    slug: { type: 'string' },
+    name: { type: 'string' },
+    aliases: { type: 'array', items: { type: 'string' } },
+    role: { type: 'string' },
+    importance: { type: 'string', enum: ['main', 'supporting', 'minor'] },
+    appearance: { type: 'string' },
+    visualChange: { type: 'string' },
+    voiceNote: { type: 'string' },
+    voiceId: { type: 'string' },
+    status: { type: 'string', enum: ['alive', 'injured', 'missing', 'dead', 'unknown'] },
+    cause: { type: 'string' },
+    location: { type: 'string' },
+    how: { type: 'string' },
+    killerOrSource: { type: 'string' },
+    faction: { type: 'string' },
+    eventSummary: { type: 'string' },
+    relationships: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['target', 'relation'],
+        properties: {
+          target: { type: 'string' },
+          relation: { type: 'string' },
+        },
+      },
+    },
+  },
+};
 
 export const PLAN_JSON_SCHEMA = {
   type: 'object',
@@ -36,6 +72,11 @@ export const PLAN_JSON_SCHEMA = {
   properties: {
     concept: { type: 'string' },
     summary: { type: 'string' },
+    characterUpdates: {
+      type: 'array',
+      maxItems: 20,
+      items: CHARACTER_UPDATE_SCHEMA,
+    },
     shots: {
       type: 'array',
       minItems: 1,
@@ -51,6 +92,7 @@ export const PLAN_JSON_SCHEMA = {
           voice: { type: 'string' },
           say: { type: 'string' },
           speaker: { type: 'string' },
+          character: { type: 'string' },
           emotion: { type: 'string' },
           camera: { type: 'string' },
           mood: { type: 'string' },
@@ -71,17 +113,8 @@ export const SPLIT_CHAPTER_SCHEMA = {
     summary: { type: 'string' },
     characters: {
       type: 'array',
-      maxItems: 12,
-      items: {
-        type: 'object',
-        required: ['name', 'role', 'appearance'],
-        properties: {
-          name: { type: 'string' },
-          role: { type: 'string' },
-          appearance: { type: 'string' },
-          voiceNote: { type: 'string' },
-        },
-      },
+      maxItems: 20,
+      items: CHARACTER_UPDATE_SCHEMA,
     },
     glossary: {
       type: 'array',
@@ -106,6 +139,11 @@ export const SPLIT_CHAPTER_SCHEMA = {
           title: { type: 'string' },
           summary: { type: 'string' },
           concept: { type: 'string' },
+          characterUpdates: {
+            type: 'array',
+            maxItems: 16,
+            items: CHARACTER_UPDATE_SCHEMA,
+          },
           shots: PLAN_JSON_SCHEMA.properties.shots,
         },
       },
@@ -113,7 +151,31 @@ export const SPLIT_CHAPTER_SCHEMA = {
   },
 };
 
-async function readGeneratedShots(dir, fallbackReply = '', pacing = PACING_PROFILES.balanced, prevShots = []) {
+export const SYNC_CAST_SCHEMA = {
+  type: 'object',
+  required: ['episodeUpdates'],
+  properties: {
+    premise: { type: 'string' },
+    summary: { type: 'string' },
+    episodeUpdates: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['epNumber', 'characterUpdates'],
+        properties: {
+          epNumber: { type: 'number' },
+          characterUpdates: {
+            type: 'array',
+            maxItems: 24,
+            items: CHARACTER_UPDATE_SCHEMA,
+          },
+        },
+      },
+    },
+  },
+};
+
+async function readGeneratedShots(dir, fallbackReply = '', pacing = PACING_PROFILES.balanced, prevShots = [], seriesChars = []) {
   const file = path.join(dir, 'shots.json');
   let raw = null;
   try {
@@ -124,14 +186,15 @@ async function readGeneratedShots(dir, fallbackReply = '', pacing = PACING_PROFI
       try { raw = JSON.parse(match[1]); } catch { raw = null; }
     }
   }
-  if (!raw) return { shots: null, summary: '', concept: '' };
+  if (!raw) return { shots: null, summary: '', concept: '', characterUpdates: [] };
   const list = Array.isArray(raw) ? raw : raw?.shots;
-  if (!Array.isArray(list) || !list.length) return { shots: null, summary: '', concept: '' };
+  if (!Array.isArray(list) || !list.length) return { shots: null, summary: '', concept: '', characterUpdates: [] };
   const prevById = new Map((prevShots || []).filter(p => p?.id).map(p => [p.id, p]));
-  const normalized = list.map((s, idx) => {
-    const est = estimateSpeechSeconds(s.say || s.voice, idx === list.length - 1, pacing);
+  const boundList = applyCastVoiceBindings(list, seriesChars, { isValidVoiceId: isSynthVoiceId });
+  const normalized = boundList.map((s, idx) => {
+    const est = estimateSpeechSeconds(s.say || s.voice, idx === boundList.length - 1, pacing);
     const sec = Math.max(2.0, Number(s.seconds) || 0, est);
-    const prev = (s.id && prevById.get(s.id)) || (prevShots?.length === list.length ? prevShots[idx] : null);
+    const prev = (s.id && prevById.get(s.id)) || (prevShots?.length === boundList.length ? prevShots[idx] : null);
     return {
       ...(prev ? {
         id: prev.id,
@@ -149,7 +212,8 @@ async function readGeneratedShots(dir, fallbackReply = '', pacing = PACING_PROFI
   const shots = cleanShots(normalized);
   const summary = typeof raw?.summary === 'string' ? text(raw.summary, 600) : '';
   const concept = typeof raw?.concept === 'string' ? text(raw.concept, 800) : '';
-  return { shots, summary, concept };
+  const characterUpdates = Array.isArray(raw?.characterUpdates) ? raw.characterUpdates : [];
+  return { shots, summary, concept, characterUpdates };
 }
 
 async function pruneOldRuns(project) {
@@ -219,18 +283,22 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
       throw new Error('ระบบยังแยกตอนนิยายไม่สำเร็จ กรุณาลองส่งอีกครั้งครับ');
     }
 
+    const canReuseActive = !target.shots?.length && !target.output;
+    const baseEpNum = canReuseActive
+      ? (Number(target.number) || 1)
+      : (working.episodes.reduce((m, e) => Math.max(m, Number(e.number) || 0), 0) + 1);
+    const castNotes = [];
     if (raw.premise && !working.series.premise) working.series.premise = text(raw.premise, 4000);
     if (Array.isArray(raw.characters) && raw.characters.length) {
-      const existing = working.series.characters || [];
-      const seenNames = new Set(existing.map(c => c.name.trim().toLowerCase()));
-      const incoming = cleanCharacters(raw.characters).filter(c => !seenNames.has(c.name.trim().toLowerCase()));
-      working.series.characters = [...existing, ...incoming].slice(0, 20);
+      const merged = applyCharacterUpdates(working.series, raw.characters, { epNumber: baseEpNum, isValidVoiceId: isSynthVoiceId });
+      working.series.characters = merged.characters;
+      working.series.castHistory = merged.castHistory;
+      if (merged.summaryText) castNotes.push(merged.summaryText);
     }
     if (Array.isArray(raw.glossary) && raw.glossary.length) {
       working.glossary = cleanGlossary([...(working.glossary || []), ...raw.glossary]);
     }
 
-    const canReuseActive = !target.shots?.length && !target.output;
     const createdTitles = [];
     let firstTargetId = target.id;
     let nextNum = working.episodes.reduce((m, e) => Math.max(m, Number(e.number) || 0), 0);
@@ -239,14 +307,22 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     raw.episodes.slice(0, 8).forEach((epData, idx) => {
       const rawShots = Array.isArray(epData?.shots) ? epData.shots : [];
       if (!rawShots.length) return;
+      const epNumForThis = (idx === 0 && canReuseActive) ? (Number(target.number) || 1) : (nextNum + 1);
+      if (Array.isArray(epData?.characterUpdates) && epData.characterUpdates.length) {
+        const mergedEp = applyCharacterUpdates(working.series, epData.characterUpdates, { epNumber: epNumForThis, isValidVoiceId: isSynthVoiceId });
+        working.series.characters = mergedEp.characters;
+        working.series.castHistory = mergedEp.castHistory;
+        if (mergedEp.summaryText) castNotes.push(mergedEp.summaryText);
+      }
+      const voiceBoundShots = applyCastVoiceBindings(rawShots, working.series.characters, { isValidVoiceId: isSynthVoiceId });
       let normShots;
       try {
-        normShots = cleanShots(rawShots.map((s, sIdx, arr) => {
+        normShots = cleanShots(voiceBoundShots.map((s, sIdx, arr) => {
           const est = estimateSpeechSeconds(s.say || s.voice, sIdx === arr.length - 1, pacing);
           return { ...s, seconds: round2(Math.max(2.0, Number(s.seconds) || 0, est)) };
         }));
       } catch {
-        const capped = rawShots.map((s, sIdx, arr) => {
+        const capped = voiceBoundShots.map((s, sIdx, arr) => {
           const est = estimateSpeechSeconds(s.say || s.voice, sIdx === arr.length - 1, pacing);
           return { ...s, seconds: Math.min(25, round2(Math.max(2.0, Number(s.seconds) || 0, est))) };
         }).slice(0, 24);
@@ -289,7 +365,8 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     const firstEp = targetOf(working, firstTargetId);
     const charCount = (working.series.characters || []).length;
     const glossCount = (working.glossary || []).length;
-    const msgText = `${cleanAssistantText(raw.summary || 'แยกนิยายเป็นซีรีส์รายตอนเสร็จแล้ว')} — สร้างครบ ${createdTitles.length} ตอน:\n• ${createdTitles.join('\n• ')}\nอัปเดตตัวละครใน Cast Bible (${charCount} ตัว) และพจนานุกรมคำอ่าน (${glossCount} คำ) แล้ว เลือกแต่ละ EP ด้านบนเพื่อตรวจสตอรีบอร์ดและกด "สร้างวิดีโอ" ได้เลยครับ`;
+    const castSummaryBlock = castNotes.length ? '\n' + castNotes.join('\n') : '';
+    const msgText = `${cleanAssistantText(raw.summary || 'แยกนิยายเป็นซีรีส์รายตอนเสร็จแล้ว')} — สร้างครบ ${createdTitles.length} ตอน:\n• ${createdTitles.join('\n• ')}\nอัปเดตตัวละครใน Cast Bible (${charCount} ตัว) และพจนานุกรมคำอ่าน (${glossCount} คำ) แล้ว${castSummaryBlock}\nเลือกแต่ละ EP ด้านบนเพื่อตรวจสตอรีบอร์ดและกด "สร้างวิดีโอ" ได้เลยครับ`;
     const replyEntry = {
       id: randomUUID(), role: 'assistant', kind: 'plan', text: msgText, jobId: job.id, at: new Date().toISOString(),
     };
@@ -317,6 +394,98 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     return;
   }
 
+  // 0b) RETROACTIVE SYNC CAST BIBLE FROM EXISTING EPISODES
+  if (job.kind === 'sync-cast') {
+    if (working.type !== 'series') throw new Error('การสแกนตัวละครข้ามตอนใช้ได้กับโปรไฟล์แบบซีรีส์รายตอนครับ');
+    const epsWithContent = (working.episodes || []).filter(ep => ep.shots?.length || ep.summary || ep.treatment);
+    if (!epsWithContent.length) throw new Error('ยังไม่มีสตอรีบอร์ดหรือเนื้อหาในตอนใดๆ สำหรับสแกนตัวละครครับ');
+    setStage(job, 'planning', 28, `กำลังสแกน ${epsWithContent.length} ตอน เพื่อสร้าง/อัปเดตคลังตัวละครและ Timeline…`, 'sync-cast -> Cast Bible');
+    const schemaPath = path.join(sourcePath, '.sync-cast-schema.json');
+    await atomicJson(schemaPath, SYNC_CAST_SCHEMA);
+    const started = Date.now();
+    const reply = await runAntigravity(job, working, sourcePath, makeSyncCastPrompt(working, style), {
+      timeoutMs: 6 * 60000, stallMs: 0, role: 'plan', expectedFile: 'cast-sync.json', jsonSchemaPath: schemaPath, checkComplete: hasCompleteOutput,
+    });
+    await rm(schemaPath, { force: true }).catch(() => {});
+    await recoverMisplacedFile(working, sourcePath, 'cast-sync.json', started);
+    let raw = null;
+    try { raw = JSON.parse(await readFile(path.join(sourcePath, 'cast-sync.json'), 'utf8')); }
+    catch {
+      const m = reply.match(/```json\s*([\s\S]*?)```/i) || reply.match(/(\{[\s\S]*"episodeUpdates"[\s\S]*\})/);
+      if (m) { try { raw = JSON.parse(m[1]); } catch { raw = null; } }
+    }
+    if (!raw || !Array.isArray(raw.episodeUpdates)) {
+      throw new Error('ระบบยังสแกนตัวละครไม่สำเร็จ กรุณาลองอีกครั้งครับ');
+    }
+    if (raw.premise && !working.series.premise) working.series.premise = text(raw.premise, 4000);
+    const ordered = [...raw.episodeUpdates].sort((a, b) => (Number(a.epNumber) || 1) - (Number(b.epNumber) || 1));
+    const notes = [];
+    for (const item of ordered) {
+      if (!Array.isArray(item?.characterUpdates) || !item.characterUpdates.length) continue;
+      const merged = applyCharacterUpdates(working.series, item.characterUpdates, {
+        epNumber: Number(item.epNumber) || 1,
+        isValidVoiceId: isSynthVoiceId,
+      });
+      working.series.characters = merged.characters;
+      working.series.castHistory = merged.castHistory;
+      if (merged.summaryText) notes.push(merged.summaryText);
+    }
+    const totalChars = (working.series.characters || []).length;
+    const msg = notes.length
+      ? `🔍 สแกนตัวละครจาก ${epsWithContent.length} ตอนเรียบร้อย (รวม ${totalChars} ตัวในคลัง):\n${notes.join('\n')}`
+      : `🔍 สแกนครบ ${epsWithContent.length} ตอนแล้ว — ข้อมูลตัวละครใน Cast Bible (${totalChars} ตัว) เป็นปัจจุบันแล้วครับ`;
+    target.messages = [...(target.messages || []), {
+      id: randomUUID(), role: 'assistant', kind: 'cast', text: msg, jobId: job.id, at: new Date().toISOString(),
+    }].slice(-60);
+    target.updatedAt = new Date().toISOString();
+    return;
+  }
+
+  // 0c) GENERATE / UPDATE CAST RIG (cast.js) + CODE-RENDERED PORTRAITS ON DEMAND
+  if (job.kind === 'generate-cast') {
+    if (working.type !== 'series') throw new Error('การสร้างโค้ดตัวละครประจำซีรีส์ใช้ได้กับโปรไฟล์แบบซีรีส์ครับ');
+    const chars = working.series?.characters || [];
+    if (!chars.length) throw new Error('ยังไม่มีตัวละครใน Cast Bible กรุณาเพิ่มตัวละครหรือกดสแกน EP ก่อนครับ');
+    setStage(job, 'agent', 25, `กำลังเตรียมเอนจินสไตล์ ${style.name} และตรวจโค้ดตัวละครที่มีอยู่…`, 'generate-cast');
+    const { files: engineFiles, styleMd, styleDigest, engineApiDigest } = await stageStyleEngine(job, style, sourcePath);
+    const { slugs: existingRigSlugs } = await stageSeriesCastRig(working, sourcePath, style.key);
+    const existingSet = new Set(existingRigSlugs.map(s => s.toLowerCase()));
+    const missing = chars.filter(c => !existingSet.has((c.slug || '').toLowerCase()));
+    const forceRebuild = Boolean(job.shotNote && /force/i.test(job.shotNote));
+
+    if (missing.length || forceRebuild || !existingRigSlugs.length) {
+      setStage(job, 'agent', 48, `กำลังสร้างโค้ดตัวละครใหม่ ${missing.length || chars.length} ตัวใน cast.js (คงตัวเดิมไว้ไม่วาดทับ)…`, `cast.js (${style.slug})`);
+      const started = Date.now();
+      await runAntigravity(
+        job, working, sourcePath,
+        makeGenerateCastPrompt(working, style, sourcePath, {
+          engineFiles, engineApiDigest, styleMd, styleDigest,
+          existingRigSlugs: forceRebuild ? [] : existingRigSlugs,
+          targetChars: chars,
+        }),
+        { timeoutMs: 8 * 60000, stallMs: 0, role: 'cast', expectedFile: 'cast.js', checkComplete: hasCompleteOutput }
+      );
+      if (job.cancelled) throw new Error('ยกเลิกงานแล้ว');
+      await recoverMisplacedFile(working, sourcePath, 'cast.js', started);
+      await persistSeriesCastRig(working, sourcePath, style.key);
+    } else {
+      log(job, `ตัวละครครบทั้ง ${chars.length} ตัวใน cast.js แล้ว — ข้ามการเรียก AI และเรนเดอร์พอร์ตเทรตทันที`);
+    }
+
+    setStage(job, 'finishing', 82, 'กำลังเรนเดอร์ภาพพอร์ตเทรตจากโค้ดจริง (512×512)…', 'cast_portraits.mjs');
+    const { rendered, updatedCharacters } = await renderCastPortraits(job, working, style, {
+      sourceDir: sourcePath,
+      forceSlugs: forceRebuild ? chars.map(c => c.slug) : null,
+    });
+    working.series.characters = updatedCharacters;
+    const doneMsg = `✨ สร้างโค้ดตัวละคร (cast.js · ${style.name}) และเรนเดอร์ภาพพอร์ตเทรตเรียบร้อย (${rendered || chars.length} ตัว) — เปิดดูในหน้าต่าง "ตัวละคร & โลกเรื่อง" ได้เลยครับ`;
+    target.messages = [...(target.messages || []), {
+      id: randomUUID(), role: 'assistant', kind: 'cast', text: doneMsg, jobId: job.id, at: new Date().toISOString(),
+    }].slice(-60);
+    target.updatedAt = new Date().toISOString();
+    return;
+  }
+
   // 1) PLAN ONLY
   if (job.kind === 'plan') {
     const tPlan = Date.now();
@@ -331,19 +500,31 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     job.metrics.stages.planMs = Date.now() - tPlan;
     await rm(schemaPath, { force: true }).catch(() => {});
     await recoverMisplacedFile(working, sourcePath, 'shots.json', started);
-    setStage(job, 'finishing', 88, 'กำลังจัดวางสตอรีบอร์ดลงหน้าจอ…', 'อ่านผลลัพธ์ shots.json');
-    const planned = await readGeneratedShots(sourcePath, reply, pacingOf(working), target.shots);
+    setStage(job, 'finishing', 88, 'กำลังจัดวางสตอรีบอร์ดและอัปเดตตัวละคร…', 'อ่านผลลัพธ์ shots.json');
+    const planned = await readGeneratedShots(sourcePath, reply, pacingOf(working), target.shots, working.series?.characters || []);
     if (!planned.shots?.length) {
       throw new Error('ระบบยังวางสตอรีบอร์ดไม่สำเร็จ กรุณาลองอธิบายไอเดียเพิ่มเติมแล้วกดส่งอีกครั้ง');
     }
-    target.shots = planned.shots;
+    let castDiffText = '';
+    if (working.type === 'series' && planned.characterUpdates?.length) {
+      const merged = applyCharacterUpdates(working.series, planned.characterUpdates, {
+        epNumber: Number(target.number) || 1,
+        isValidVoiceId: isSynthVoiceId,
+      });
+      working.series.characters = merged.characters;
+      working.series.castHistory = merged.castHistory;
+      castDiffText = merged.summaryText;
+      if (castDiffText) log(job, castDiffText);
+    }
+    target.shots = applyCastVoiceBindings(planned.shots, working.series?.characters || [], { isValidVoiceId: isSynthVoiceId });
     if (planned.concept) target.treatment = planned.concept;
     if (working.type === 'series' && !target.summary && planned.concept) target.summary = planned.concept;
     target.checkpoint = null;
     const totalEst = shotsDuration(target);
-    const summaryLine = planned.summary
+    const summaryBase = planned.summary
       ? `${cleanAssistantText(planned.summary)} (${planned.shots.length} ฉาก · ประมาณ ${totalEst.toFixed(1)} วินาที) — ปรับแก้ในบล็อกสตอรีบอร์ดด้านซ้ายหรือพิมพ์สั่งเพิ่มได้ เมื่อพร้อมกดปุ่ม "สร้างวิดีโอ" ได้เลยครับ`
       : `วางสตอรีบอร์ดเสร็จแล้ว ${planned.shots.length} ฉาก (ประมาณ ${totalEst.toFixed(1)} วินาที) — ตรวจสอบและปรับแก้ในบล็อกสตอรีบอร์ดด้านซ้าย หรือกด "สร้างวิดีโอ" ได้เลยครับ`;
+    const summaryLine = castDiffText ? `${summaryBase}\n${castDiffText}` : summaryBase;
     target.messages = [...(target.messages || []), {
       id: randomUUID(), role: 'assistant', kind: 'plan', text: summaryLine, jobId: job.id, at: new Date().toISOString(),
     }].slice(-60);
@@ -546,11 +727,20 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     job.metrics.stages.planMs = Date.now() - tPlan;
     await rm(schemaPath, { force: true }).catch(() => {});
     await recoverMisplacedFile(working, sourcePath, 'shots.json', planStarted);
-    const planned = await readGeneratedShots(sourcePath, planReply, pacingOf(working), target.shots);
+    const planned = await readGeneratedShots(sourcePath, planReply, pacingOf(working), target.shots, working.series?.characters || []);
     if (!planned.shots?.length) {
       throw new Error('ไม่สามารถวางโครงเรื่องจากข้อความนี้ได้ กรุณาลองอธิบายเพิ่มเติมอีกครั้ง');
     }
-    target.shots = planned.shots;
+    if (working.type === 'series' && planned.characterUpdates?.length) {
+      const merged = applyCharacterUpdates(working.series, planned.characterUpdates, {
+        epNumber: Number(target.number) || 1,
+        isValidVoiceId: isSynthVoiceId,
+      });
+      working.series.characters = merged.characters;
+      working.series.castHistory = merged.castHistory;
+      if (merged.summaryText) log(job, merged.summaryText);
+    }
+    target.shots = applyCastVoiceBindings(planned.shots, working.series?.characters || [], { isValidVoiceId: isSynthVoiceId });
     if (planned.concept) target.treatment = planned.concept;
     if (working.type === 'series' && !target.summary && planned.concept) target.summary = planned.concept;
   } else if (!target.shots?.length) {
@@ -676,7 +866,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     if (!builtCinema25d) {
       const { files: engineFiles, styleMd, styleDigest, engineApiDigest } = await stageStyleEngine(job, style, sourcePath);
       const vendorLibs = await detectVendorLibs();
-      const hasCastRig = await stageSeriesCastRig(working, sourcePath, style.key);
+      const { staged: hasCastRig, slugs: existingRigSlugs } = await stageSeriesCastRig(working, sourcePath, style.key);
       const prevSourceJob = target.source?.job || null;
       const prevStyle = target.source?.style || target.output?.style || null;
       const isRevision = await stagePreviousSource(working, prevSourceJob, sourcePath, {
@@ -693,7 +883,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
       const visualReply = await runAntigravity(
         job, working, sourcePath,
         makeVisualPrompt(working, target, style, sourcePath, timeline, {
-          isRevision, imageAllowed, engineFiles, engineApiDigest, vendorLibs, hasCastRig, styleMd, styleDigest,
+          isRevision, imageAllowed, engineFiles, engineApiDigest, vendorLibs, hasCastRig, existingRigSlugs, styleMd, styleDigest,
         }),
         { timeoutMs: 14 * 60000, stallMs: 0, role: 'visual', expectedFile: 'index.html', checkComplete: hasCompleteOutput }
       );
@@ -727,7 +917,11 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
       preflightEventsFile = qa.eventsFile || '';
       if (qa.issues.length) log(job, 'QA notes: ' + qa.issues.join(' | '));
 
-      await persistSeriesCastRig(working, sourcePath, style.key);
+      const savedRig = await persistSeriesCastRig(working, sourcePath, style.key);
+      if (working.type === 'series' && savedRig.saved && (working.series?.characters || []).length && !job.cancelled) {
+        const { updatedCharacters } = await renderCastPortraits(job, working, style, { sourceDir: sourcePath });
+        working.series.characters = updatedCharacters;
+      }
       assistantReply = cleanAssistantText(visualReply).slice(0, 320);
     }
     job.metrics.stages.visualMs = Date.now() - tVisual;
@@ -768,7 +962,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
 
 export async function startJob(project, styles, { kind = 'plan', message = '', episodeId = '', allowImage = true, shotIndex = null, note = '' }) {
   if (active.has(project.id)) throw problem(409, 'กำลังทำงานอยู่ กรุณารอสักครู่หรือกดหยุดงานก่อน');
-  if (!['discuss', 'plan', 'split-chapter', 'produce', 'resume', 'chat', 'rerender', 'revise-shot', 'retake-voice'].includes(kind)) throw problem(400, 'ไม่รู้จักคำสั่งนี้');
+  if (!['discuss', 'plan', 'split-chapter', 'sync-cast', 'generate-cast', 'produce', 'resume', 'chat', 'rerender', 'revise-shot', 'retake-voice'].includes(kind)) throw problem(400, 'ไม่รู้จักคำสั่งนี้');
   const style = findStyle(styles, project.style);
   if (!style) throw problem(400, 'เลือกสไตล์ภาพก่อนเริ่มงาน');
   const target = targetOf(project, episodeId);
@@ -792,17 +986,21 @@ export async function startJob(project, styles, { kind = 'plan', message = '', e
     ? 'ผู้กำกับ AI กำลังคิดคำตอบให้คุณ…'
     : kind === 'split-chapter'
       ? 'กำลังอ่านนิยายทั้งบทและแบ่งเป็นหลายตอน (EP)…'
-      : kind === 'plan'
-        ? 'กำลังอ่านไอเดียและเตรียมวางสตอรีบอร์ด…'
-        : kind === 'revise-shot'
-          ? `กำลังเตรียมซ่อมภาพเฉพาะฉากที่ ${Number(shotIndex) + 1}…`
-          : kind === 'retake-voice'
-            ? `กำลังอัดเสียงพากย์ฉากที่ ${Number(shotIndex) + 1} ใหม่…`
-            : kind === 'rerender'
-              ? 'กำลังเตรียมอัปเดตเสียงและเรนเดอร์ใหม่…'
-              : kind === 'resume'
-                ? 'กำลังดำเนินการต่อจากจุดที่บันทึกไว้…'
-                : 'กำลังเตรียมสตอรีบอร์ดและเริ่มสร้างวิดีโอ…';
+      : kind === 'sync-cast'
+        ? 'กำลังสแกนทุกตอนเพื่ออัปเดตคลังตัวละครและ Timeline…'
+        : kind === 'generate-cast'
+          ? 'กำลังสร้างโค้ดตัวละคร (cast.js) และเรนเดอร์พอร์ตเทรต…'
+          : kind === 'plan'
+            ? 'กำลังอ่านไอเดียและเตรียมวางสตอรีบอร์ด…'
+            : kind === 'revise-shot'
+              ? `กำลังเตรียมซ่อมภาพเฉพาะฉากที่ ${Number(shotIndex) + 1}…`
+              : kind === 'retake-voice'
+                ? `กำลังอัดเสียงพากย์ฉากที่ ${Number(shotIndex) + 1} ใหม่…`
+                : kind === 'rerender'
+                  ? 'กำลังเตรียมอัปเดตเสียงและเรนเดอร์ใหม่…'
+                  : kind === 'resume'
+                    ? 'กำลังดำเนินการต่อจากจุดที่บันทึกไว้…'
+                    : 'กำลังเตรียมสตอรีบอร์ดและเริ่มสร้างวิดีโอ…';
 
   const startedMs = Date.now();
   const job = {
@@ -827,7 +1025,12 @@ export async function startJob(project, styles, { kind = 'plan', message = '', e
         Object.assign(project, working);
         job.status = 'completed';
         job.progress = 100;
-        job.statusText = job.kind === 'discuss' ? 'ตอบกลับแล้ว' : job.kind === 'split-chapter' ? 'แยกนิยายเป็นหลาย EP เสร็จแล้ว' : job.kind === 'plan' ? 'วางสตอรีบอร์ดเสร็จแล้ว' : 'สร้างวิดีโอเสร็จสมบูรณ์แล้ว';
+        job.statusText = job.kind === 'discuss' ? 'ตอบกลับแล้ว'
+          : job.kind === 'split-chapter' ? 'แยกนิยายเป็นหลาย EP เสร็จแล้ว'
+            : job.kind === 'sync-cast' ? 'สแกนและอัปเดตตัวละครเสร็จแล้ว'
+              : job.kind === 'generate-cast' ? 'สร้างโค้ดและพอร์ตเทรตตัวละครเสร็จแล้ว'
+                : job.kind === 'plan' ? 'วางสตอรีบอร์ดเสร็จแล้ว'
+                  : 'สร้างวิดีโอเสร็จสมบูรณ์แล้ว';
       }
     } catch (e) {
       job.status = job.cancelled ? 'canceled' : 'failed';

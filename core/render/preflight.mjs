@@ -49,6 +49,7 @@ const result = {
   hasEv: false,
   glLost: null,
   readcheck: { checked: false, passed: true, bad: [] },
+  layoutAudit: { overlaps: [], sightlineBlocked: [], textOverlaps: [] },
 };
 
 try {
@@ -79,10 +80,68 @@ try {
     fs.writeFileSync(eventsOut, JSON.stringify({ dur: meta.dur, ev: meta.ev }));
   }
 
-  // 2. Capture midpoint stills (and verify WebGL stays alive)
+  // 2. Capture midpoint stills + live 3D/2D overlap & sightline audit (and verify WebGL stays alive)
+  const seenOverlapKeys = new Set();
+  const seenSightKeys = new Set();
+  const seenTextOvKeys = new Set();
   if (stillsDir) {
     for (const ts of times) {
-      await page.evaluate(async t => { await window.render(t); }, Number(ts));
+      const tNum = Number(ts);
+      const frameAudit = await page.evaluate(async t => {
+        await window.render(t);
+        const out = { overlaps: [], sightlineBlocked: [], textOverlaps: [] };
+        if (typeof window.SCENE_AUDIT === 'function') {
+          try {
+            const a = window.SCENE_AUDIT(t) || {};
+            if (Array.isArray(a.overlaps)) out.overlaps = a.overlaps.slice(0, 6);
+            if (Array.isArray(a.sightlineBlocked)) out.sightlineBlocked = a.sightlineBlocked.slice(0, 6);
+          } catch {}
+        }
+        if (typeof window.TEXTS === 'function') {
+          try {
+            const rawBoxes = (window.TEXTS(t) || []).filter(b => b && Number.isFinite(b.x0) && Number.isFinite(b.y0) && Number.isFinite(b.x1) && Number.isFinite(b.y1) && b.x1 > b.x0 && b.y1 > b.y0);
+            for (let i = 0; i < rawBoxes.length; i++) {
+              const a = rawBoxes[i];
+              for (let j = i + 1; j < rawBoxes.length; j++) {
+                const b = rawBoxes[j];
+                if (a.id && b.id && a.id === b.id) continue;
+                const ix = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
+                const iy = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+                const inter = ix * iy;
+                if (inter <= 0) continue;
+                const minArea = Math.min((a.x1 - a.x0) * (a.y1 - a.y0), (b.x1 - b.x0) * (b.y1 - b.y0));
+                if (minArea > 0 && inter / minArea >= 0.20) {
+                  out.textOverlaps.push({ a: a.id || a.text?.slice(0, 18) || 'boxA', b: b.id || b.text?.slice(0, 18) || 'boxB', pct: Math.round((inter / minArea) * 100) });
+                }
+              }
+            }
+          } catch {}
+        }
+        return out;
+      }, tNum);
+
+      for (const ov of frameAudit.overlaps || []) {
+        const k = `${ov.a}|${ov.b}`;
+        if (!seenOverlapKeys.has(k) && result.layoutAudit.overlaps.length < 6) {
+          seenOverlapKeys.add(k);
+          result.layoutAudit.overlaps.push({ t: tNum, ...ov });
+        }
+      }
+      for (const sb of frameAudit.sightlineBlocked || []) {
+        const k = `${sb.prop}|${sb.actor}`;
+        if (!seenSightKeys.has(k) && result.layoutAudit.sightlineBlocked.length < 6) {
+          seenSightKeys.add(k);
+          result.layoutAudit.sightlineBlocked.push({ t: tNum, ...sb });
+        }
+      }
+      for (const to of frameAudit.textOverlaps || []) {
+        const k = `${to.a}|${to.b}`;
+        if (!seenTextOvKeys.has(k) && result.layoutAudit.textOverlaps.length < 6) {
+          seenTextOvKeys.add(k);
+          result.layoutAudit.textOverlaps.push({ t: tNum, ...to });
+        }
+      }
+
       const fname = `${prefix}${ts}.jpg`;
       const fpath = path.join(stillsDir, fname);
       await page.screenshot({ path: fpath, type: 'jpeg', quality: 92, timeout: 60000 });

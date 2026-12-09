@@ -23,6 +23,7 @@ import {
   syncAudioPreviewUI,
   syncLiveProgress,
   totalShotSeconds,
+  voiceOptionsGrouped,
   upsertProfile,
   voiceInfo,
   voiceStylePresetsList,
@@ -564,16 +565,65 @@ async function handleAction(name, value, el) {
     upsertProfile(updated);
     openExpand(reopen);
     render();
+  } else if (name === 'cast-filter') {
+    state.castFilter = value || 'all';
+    openExpand('cast');
+  } else if (name === 'sync-cast') {
+    const p = currentProfile();
+    const target = activeTarget(p);
+    if (!p || p.type !== 'series') return;
+    dialog.close();
+    await launchJob({ kind: 'sync-cast', episodeId: target?.id || '' });
+    notify('กำลังสแกนทุกตอนเพื่ออัปเดต Cast Bible & Timeline…');
+  } else if (name === 'generate-cast') {
+    const p = currentProfile();
+    const target = activeTarget(p);
+    if (!p || p.type !== 'series') return;
+    dialog.close();
+    await launchJob({ kind: 'generate-cast', episodeId: target?.id || '' });
+    notify('กำลังสร้างโค้ดตัวละคร (cast.js) และเรนเดอร์พอร์ตเทรตจริง…');
+  } else if (name === 'rollback-cast') {
+    const p = currentProfile();
+    if (!p) return;
+    const res = await api('/api/projects/' + p.id + '/cast-rollback', { method: 'POST', data: {} });
+    if (res.project) upsertProfile(res.project);
+    openExpand('cast');
+    render();
+    notify('ย้อนกลับข้อมูลตัวละครเรียบร้อยแล้ว');
+  } else if (name === 'toggle-cast-lock') {
+    const p = currentProfile();
+    if (!p || !value) return;
+    const nextLocked = el.dataset.locked !== '1';
+    const updated = await api('/api/projects/' + p.id + '/cast-lock', {
+      method: 'POST',
+      data: { characterId: value, locked: nextLocked },
+    });
+    upsertProfile(updated);
+    openExpand('cast');
+    render();
+    notify(nextLocked ? '🔒 ล็อกตัวละครไว้แล้ว (AI จะไม่แก้ทับ)' : '🔓 ปลดล็อกตัวละครแล้ว');
   } else if (name === 'add-cast-row') {
     const wrap = document.querySelector('#cast-rows');
     if (wrap) {
+      const voiceOpts = '<option value="">ใช้เสียงหลักของซีรีส์</option>' + voiceOptionsGrouped(state.voices.filter(v => v.id !== 'upload' && v.id !== 'none'), '');
+      wrap.querySelector('.empty-note')?.remove();
       wrap.insertAdjacentHTML('beforeend',
-        '<div class="item-card cast-row" data-char-id=""><div class="item-row"><strong style="font-size:13px">ข้อมูลตัวละคร</strong>' +
+        '<div class="item-card cast-row cast-card" data-char-id=""><div class="item-row"><strong style="font-size:13px">✨ ตัวละครใหม่</strong>' +
         '<button type="button" class="icon-btn xs" data-action="del-cast-row" title="ลบตัวละครนี้">' + ic('trash') + '</button></div>' +
-        '<div class="row-2"><label class="field">ชื่อตัวละคร<input name="cname"></label>' +
-        '<label class="field">บทบาท<input name="crole" value="ตัวรอง"></label></div>' +
-        '<label class="field">ลักษณะ / ชุด / โทนสี (คงที่ทุก EP)<input name="capp"></label>' +
-        '<label class="field">โทนเสียง / นิสัยการพูด<input name="cvoice"></label></div>');
+        '<div class="row-3"><label class="field">ชื่อตัวละคร<input name="cname" required></label>' +
+        '<label class="field">สถานะชีวิต<select name="cstatus"><option value="alive">🟢 ยังมีชีวิต</option><option value="injured">🩹 บาดเจ็บ</option><option value="missing">❓ หายสาบสูญ</option><option value="dead">💀 เสียชีวิต</option><option value="unknown">❔ ไม่ทราบชะตากรรม</option></select></label>' +
+        '<label class="field">ระดับความสำคัญ<select name="cimp"><option value="main">ตัวหลัก (Main)</option><option value="supporting" selected>ตัวสมทบ (Supporting)</option><option value="minor">ตัวประกอบมีบท (Minor)</option></select></label></div>' +
+        '<div class="cast-fate-box" hidden><div class="cast-fate-title">💀 รายละเอียดสถานะ / จุดจบ</div>' +
+        '<div class="row-3"><label class="field">EP ที่เกิดเหตุ<input name="cfate_ep" type="number" min="0" max="999" placeholder="เช่น 4"></label>' +
+        '<label class="field">สาเหตุ<input name="cfate_cause" placeholder="เพราะอะไร"></label>' +
+        '<label class="field">สถานที่<input name="cfate_loc" placeholder="ที่ไหน"></label></div>' +
+        '<label class="field">เหตุการณ์ (ยังไง)<input name="cfate_how" placeholder="อธิบายเหตุการณ์"></label></div>' +
+        '<div class="row-3"><label class="field">บทบาท<input name="crole" value="ตัวสมทบ"></label>' +
+        '<label class="field">ชื่อเรียก / ฉายา (คั่นด้วย ,)<input name="caliases"></label>' +
+        '<label class="field">ฝ่าย / สังกัด<input name="cfaction"></label></div>' +
+        '<label class="field">รูปลักษณ์ต้นแบบ (ล็อกหน้าตา/ชุดหลักไว้ทุก EP)<input name="capp"></label>' +
+        '<div class="row-2"><label class="field">เสียงพากย์ประจำตัว<select name="cvoiceId">' + voiceOpts + '</select></label>' +
+        '<label class="field">โทนเสียง / นิสัยการพูด<input name="cvoice"></label></div></div>');
     }
   } else if (name === 'del-cast-row') {
     el.closest('.cast-row')?.remove();
@@ -865,6 +915,13 @@ document.addEventListener('change', async e => {
   const activeP = currentProfile();
   if (state.view === 'workspace' && isRunning(activeP)) return;
 
+  if (el.name === 'cstatus') {
+    const card = el.closest('.cast-card');
+    const fateBox = card?.querySelector('.cast-fate-box');
+    if (fateBox) fateBox.hidden = el.value === 'alive';
+    if (card) card.classList.toggle('is-dead', el.value === 'dead');
+    return;
+  }
   if (el.id === 'modal-voice-select') {
     stopVoicePreview();
     const wrap = document.querySelector('#modal-narration-wrap');
@@ -1206,17 +1263,46 @@ document.addEventListener('submit', async e => {
       render();
       notify('บันทึกข้อมูลตอนแล้ว');
     } else if (kind === 'save-cast') {
+      const p = currentProfile();
       const rows = [...form.querySelectorAll('.cast-row')];
-      const characters = rows.map(row => {
+      const parsedRows = rows.map(row => {
+        const status = row.querySelector('[name="cstatus"]')?.value || 'alive';
+        const fateEp = Number(row.querySelector('[name="cfate_ep"]')?.value || 0) || 0;
+        const fateCause = String(row.querySelector('[name="cfate_cause"]')?.value || '').trim();
+        const fateLoc = String(row.querySelector('[name="cfate_loc"]')?.value || '').trim();
+        const fateHow = String(row.querySelector('[name="cfate_how"]')?.value || '').trim();
         const c = {
-          name: String(row.querySelector('[name="cname"]').value || ''),
-          role: String(row.querySelector('[name="crole"]').value || ''),
-          appearance: String(row.querySelector('[name="capp"]').value || ''),
+          name: String(row.querySelector('[name="cname"]')?.value || ''),
+          role: String(row.querySelector('[name="crole"]')?.value || ''),
+          importance: row.querySelector('[name="cimp"]')?.value || 'supporting',
+          status,
+          aliases: String(row.querySelector('[name="caliases"]')?.value || '').split(/[,，、]+/).map(s => s.trim()).filter(Boolean),
+          faction: String(row.querySelector('[name="cfaction"]')?.value || ''),
+          appearance: String(row.querySelector('[name="capp"]')?.value || ''),
+          voiceId: String(row.querySelector('[name="cvoiceId"]')?.value || ''),
           voiceNote: String(row.querySelector('[name="cvoice"]')?.value || ''),
         };
         if (row.dataset.charId) c.id = row.dataset.charId;
+        if (row.dataset.charSlug) c.slug = row.dataset.charSlug;
+        if (status !== 'alive' || fateEp || fateCause || fateLoc || fateHow) {
+          c.fate = { ep: fateEp, cause: fateCause, location: fateLoc, how: fateHow };
+        } else {
+          c.fate = null;
+        }
         return c;
       }).filter(c => c.name.trim());
+
+      let characters = parsedRows;
+      if ((state.castFilter || 'all') !== 'all' && p?.series?.characters?.length) {
+        // Filter active: preserve hidden characters while updating edited visible ones + appending newly added ones
+        const byId = new Map(parsedRows.filter(c => c.id).map(c => [c.id, c]));
+        const visibleIds = new Set(rows.map(r => r.dataset.charId).filter(Boolean));
+        const kept = p.series.characters
+          .filter(existing => !visibleIds.has(existing.id) || byId.has(existing.id))
+          .map(existing => (byId.has(existing.id) ? { ...existing, ...byId.get(existing.id) } : existing));
+        const added = parsedRows.filter(c => !c.id);
+        characters = [...kept, ...added];
+      }
       const fd = new FormData(form);
       await saveProfilePatch({ series: { premise: fd.get('premise'), characters } });
       dialog.close();

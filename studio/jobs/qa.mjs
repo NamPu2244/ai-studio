@@ -4,6 +4,7 @@
 import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { films, projectDir, root, styleFolder } from '../store.mjs';
+import { parseCastRigSlugs } from '../cast-engine.mjs';
 import { extractEngineApiDigest, getStyleDigest } from '../style-digest.mjs';
 import { log, run, setStage, venvPython } from './runner.mjs';
 import { round2 } from './voice.mjs';
@@ -122,27 +123,139 @@ export async function stagePreviousSource(project, prevSourceJob, dir, { prevSty
   return true;
 }
 
-export async function stageSeriesCastRig(project, dir, styleKey = '') {
-  if (project.type !== 'series') return false;
-  const castFile = path.join(projectDir(project.id), 'cast.js');
-  const info = await lstat(castFile).catch(() => null);
-  if (!info?.isFile()) return false;
-  if (styleKey) {
-    const savedStyle = await readFile(path.join(projectDir(project.id), 'cast.style'), 'utf8').then(s => s.trim()).catch(() => '');
-    if (savedStyle && savedStyle !== styleKey) return false;
+export function seriesCastDir(projectId, styleKey = '') {
+  const safeStyle = String(styleKey || 'default').replace(/[^a-z0-9_-]+/gi, '_').slice(0, 64) || 'default';
+  return path.join(projectDir(projectId), 'cast', safeStyle);
+}
+
+export async function readSeriesCastInfo(project, styleKey = '') {
+  if (project.type !== 'series') return { exists: false, file: '', slugs: [], code: '' };
+  const scopedFile = path.join(seriesCastDir(project.id, styleKey), 'cast.js');
+  if (await lstat(scopedFile).then(s => s.isFile()).catch(() => false)) {
+    const code = await readFile(scopedFile, 'utf8').catch(() => '');
+    return { exists: Boolean(code.trim()), file: scopedFile, slugs: parseCastRigSlugs(code), code };
   }
-  await copyFile(castFile, path.join(dir, 'cast.js'));
-  return true;
+  // Legacy fallback: films/<id>/cast.js + cast.style
+  const legacyFile = path.join(projectDir(project.id), 'cast.js');
+  if (await lstat(legacyFile).then(s => s.isFile()).catch(() => false)) {
+    const savedStyle = await readFile(path.join(projectDir(project.id), 'cast.style'), 'utf8').then(s => s.trim()).catch(() => '');
+    if (!styleKey || !savedStyle || savedStyle === styleKey) {
+      const code = await readFile(legacyFile, 'utf8').catch(() => '');
+      return { exists: Boolean(code.trim()), file: legacyFile, slugs: parseCastRigSlugs(code), code };
+    }
+  }
+  return { exists: false, file: '', slugs: [], code: '' };
+}
+
+export async function stageSeriesCastRig(project, dir, styleKey = '') {
+  if (project.type !== 'series') return { staged: false, slugs: [] };
+  const info = await readSeriesCastInfo(project, styleKey);
+  if (!info.exists || !info.file) return { staged: false, slugs: [] };
+  await copyFile(info.file, path.join(dir, 'cast.js'));
+  return { staged: true, slugs: info.slugs };
 }
 
 export async function persistSeriesCastRig(project, sourceDir, styleKey = '') {
-  if (project.type !== 'series') return;
+  if (project.type !== 'series') return { saved: false, slugs: [], castFile: '' };
   const srcCast = path.join(sourceDir, 'cast.js');
   const info = await lstat(srcCast).catch(() => null);
-  if (info?.isFile()) {
-    await copyFile(srcCast, path.join(projectDir(project.id), 'cast.js')).catch(() => {});
-    if (styleKey) await writeFile(path.join(projectDir(project.id), 'cast.style'), String(styleKey)).catch(() => {});
+  if (!info?.isFile()) return { saved: false, slugs: [], castFile: '' };
+  const destDir = seriesCastDir(project.id, styleKey);
+  await mkdir(destDir, { recursive: true });
+  const destFile = path.join(destDir, 'cast.js');
+  await copyFile(srcCast, destFile).catch(() => {});
+  const code = await readFile(destFile, 'utf8').catch(() => '');
+  return { saved: true, slugs: parseCastRigSlugs(code), castFile: destFile };
+}
+
+export async function renderCastPortraits(job, project, style, { sourceDir = '', forceSlugs = null } = {}) {
+  const chars = project.series?.characters || [];
+  if (!chars.length) return { rendered: 0, updatedCharacters: chars };
+  const styleKey = style?.key || project.style || 'default';
+  const castDir = seriesCastDir(project.id, styleKey);
+  const portraitsDir = path.join(castDir, 'portraits');
+  await mkdir(portraitsDir, { recursive: true });
+
+  const castFile = (sourceDir && await lstat(path.join(sourceDir, 'cast.js')).then(s => s.isFile()).catch(() => false))
+    ? path.join(sourceDir, 'cast.js')
+    : path.join(castDir, 'cast.js');
+
+  const forceSet = Array.isArray(forceSlugs) ? new Set(forceSlugs) : null;
+  const todo = [];
+  for (const ch of chars) {
+    if (forceSet && !forceSet.has(ch.slug)) continue;
+    const latestVar = ch.variants?.length ? ch.variants[ch.variants.length - 1].id : 'default';
+    const existingP = ch.portraits?.[styleKey];
+    const pFile = existingP?.file ? path.join(portraitsDir, existingP.file) : '';
+    const hasFile = pFile && await lstat(pFile).then(s => s.isFile() && s.size > 500).catch(() => false);
+    if (!forceSet && hasFile && existingP.variant === latestVar && existingP.source?.startsWith('code')) {
+      continue;
+    }
+    todo.push({
+      slug: ch.slug,
+      name: ch.name,
+      status: ch.status || 'alive',
+      appearance: ch.appearance || '',
+      variant: latestVar,
+      variants: (ch.variants || []).map(v => v.id),
+    });
   }
+  if (!todo.length) return { rendered: 0, updatedCharacters: chars };
+
+  const charsTmp = path.join(portraitsDir, '.chars-tmp-' + Date.now() + '.json');
+  await writeFile(charsTmp, JSON.stringify(todo));
+  const engineDir = sourceDir && await lstat(path.join(sourceDir, 'engine')).then(s => s.isDirectory()).catch(() => false)
+    ? path.join(sourceDir, 'engine')
+    : '';
+
+  const cmdArgs = [
+    path.join(root, 'core', 'render', 'cast_portraits.mjs'),
+    castFile,
+    '--out', portraitsDir,
+    '--chars', charsTmp,
+    '--style', style?.slug || styleKey,
+    '--size', '512x512',
+  ];
+  if (engineDir) cmdArgs.push('--engine', engineDir);
+
+  let parsed = null;
+  try {
+    const out = await run(job, process.execPath, cmdArgs, {
+      timeoutMs: 90000,
+      env: { LEMO_STUDIO_RENDER: '1' },
+    });
+    const lastLine = String(out.stdout || '').trim().split('\n').pop() || '';
+    parsed = JSON.parse(lastLine);
+  } catch (e) {
+    if (job) log(job, 'ข้ามการเรนเดอร์พอร์ตเทรตตัวละครชั่วคราว: ' + String(e?.message || e).slice(0, 160));
+    return { rendered: 0, updatedCharacters: chars };
+  } finally {
+    await rm(charsTmp, { force: true }).catch(() => {});
+  }
+
+  const bySlug = new Map((parsed?.results || []).map(r => [r.slug, r]));
+  const now = new Date().toISOString();
+  let rendered = 0;
+  const updatedCharacters = chars.map(ch => {
+    const hit = bySlug.get(ch.slug);
+    if (!hit) return ch;
+    rendered++;
+    const latestVar = ch.variants?.length ? ch.variants[ch.variants.length - 1].id : 'default';
+    return {
+      ...ch,
+      portraits: {
+        ...(ch.portraits || {}),
+        [styleKey]: {
+          file: hit.file,
+          updatedAt: now,
+          variant: latestVar,
+          source: hit.source || 'code',
+        },
+      },
+    };
+  });
+  if (job && rendered) log(job, `เรนเดอร์ภาพพอร์ตเทรตตัวละครเสร็จ ${rendered} ตัว (${style?.name || styleKey})`);
+  return { rendered, updatedCharacters };
 }
 
 export async function recoverMisplacedFile(project, sourcePath, fileName, startedMs) {
@@ -316,6 +429,19 @@ export async function runVisualQA(job, sourceDir, outDir, timeline, size) {
   }
   if (preJson?.readcheck?.bad?.length) {
     issues.push('Text legibility / readcheck issue: ' + preJson.readcheck.bad.slice(0, 4).join('; '));
+  }
+  const la = preJson?.layoutAudit;
+  if (la?.overlaps?.length) {
+    const desc = la.overlaps.slice(0, 4).map(o => `${o.a}↔${o.b} (${o.kind}, dist=${o.dist}m < ${o.minDist}m at t=${o.t}s)`).join('; ');
+    issues.push(`3D element/character overlap detected: ${desc} — separate coordinates or place via createStageLayout().placeActor()/placeProp() so actors and props never clip into each other.`);
+  }
+  if (la?.sightlineBlocked?.length) {
+    const desc = la.sightlineBlocked.slice(0, 4).map(s => `prop "${s.prop}" blocks camera->"${s.actor}" at t=${s.t}s`).join('; ');
+    issues.push(`Camera sightline obstructed: ${desc} — shift blocking foreground prop sideways or call layout.reserveSightline(camera.position, actorPos).`);
+  }
+  if (la?.textOverlaps?.length) {
+    const desc = la.textOverlaps.slice(0, 4).map(o => `"${o.a}" overlaps "${o.b}" (${o.pct}% at t=${o.t}s)`).join('; ');
+    issues.push(`2D label/UI overlap detected: ${desc} — separate label positions or use createCanvasLayout().placeRect() from /core/lib.js so labels never stack on each other or subtitles.`);
   }
 
   const stillFiles = sortStillsNumeric((await readdir(stillsDir).catch(() => [])).filter(f => /\.(jpg|jpeg|png)$/i.test(f)));

@@ -4,6 +4,7 @@
  */
 import path from 'node:path';
 import { ratios, styleFolder } from './store.mjs';
+import { buildCastContextForEpisode } from './cast-engine.mjs';
 
 export function estimateTokens(str) {
   const bytes = Buffer.byteLength(String(str || ''), 'utf8');
@@ -57,7 +58,7 @@ export function compactTimelineForPrompt(timeline) {
   };
 }
 
-export function buildContext(project, target, style, { includeStoryboard = true } = {}) {
+export function buildContext(project, target, style, { includeStoryboard = true, existingRigSlugs = [] } = {}) {
   const size = ratios[project.ratio][project.quality];
   const durationMode = target?.durationMode || project.durationMode || 'auto';
   const targetSeconds = durationMode === 'fixed' ? (Number(target?.duration || project.duration) || 25) : null;
@@ -86,9 +87,20 @@ export function buildContext(project, target, style, { includeStoryboard = true 
   }
   if (project.type === 'series') {
     const curNum = Number(target.number) || 1;
+    const focusParts = [
+      target.title || '',
+      target.summary || '',
+      ...(target.messages || []).slice(-3).map(m => m?.text || ''),
+      ...(target.shots || []).map(s => `${s.title || ''} ${s.visual || ''} ${s.voice || ''}`),
+    ];
+    const castCtx = buildCastContextForEpisode(project.series?.characters || [], curNum, {
+      focusText: focusParts.join(' '),
+      existingRigSlugs,
+    });
     context.series = {
       premise: project.series?.premise || '',
-      characters: project.series?.characters || [],
+      activeCast: castCtx.activeCast,
+      ...(castCtx.backgroundCast.length ? { backgroundCast: castCtx.backgroundCast } : {}),
       previousEpisodes: (project.episodes || [])
         .filter(e => e.id !== target.id && (Number(e.number) || 0) < curNum)
         .sort((a, b) => (Number(a.number) || 0) - (Number(b.number) || 0))
@@ -171,7 +183,15 @@ export function makePlanPrompt(project, target, style, dir, { styleDigest = '' }
     hd2dNote,
     isRevisionNote,
     '- Every shot must connect smoothly to the next (Hook -> Build -> Turn -> Resonant Ending with >=1.25s visual hold on final shot).',
-    '- Fill optional director fields when helpful: `camera` (e.g. "slow push-in", "overhead pan"), `mood` (e.g. "mysterious", "tense", "warm"), `sfx` (e.g. "palette knife scrape", "soft whoosh"), `speaker` (leave `""` for main project voice; only specify a secondary voice or `"none"` when switching characters/silent shots), `say` (phonetic pronunciation override if needed).',
+    '- Fill optional director fields when helpful: `camera` (e.g. "slow push-in", "overhead pan"), `mood` (e.g. "mysterious", "tense", "warm"), `sfx` (e.g. "palette knife scrape", "soft whoosh"), `speaker` (leave `""` for main project voice; only specify a secondary voice or `"none"` when switching characters/silent shots — if a series character has a bound `voiceId` in `series.activeCast`, use that exact `voiceId` or put their `slug` in `character`), `say` (phonetic pronunciation override if needed).',
+    project.type === 'series'
+      ? 'LIVING CAST CONTINUITY & AUTO-UPDATE RULES (SERIES ONLY — ZERO EXTRA CALLS):\n' +
+        '- Check `series.activeCast` and `series.backgroundCast` carefully BEFORE planning! Respect every character’s status as of this EP (if a character is marked `status: "dead"`, DO NOT depict them alive in the present timeline — flashback/ghost/memory only!).\n' +
+        '- Populate `characterUpdates[]` in your JSON output for EVERY meaningful character appearing or changing in this EP:\n' +
+        '  1) NEW CHARACTER: if a named/important character (`importance: "main" | "supporting" | "minor"`) is NOT in `activeCast` or `backgroundCast`, emit them with `name`, `aliases` (Thai/Eng/nicknames), `role`, `importance`, concrete visual `appearance` (hair, outfit, colors, signature props), `voiceNote`, `status: "alive"` (or actual status after this EP), `faction`, `relationships`.\n' +
+        '  2) EXISTING CHARACTER (NEVER DUPLICATE!): match by exact `slug` and `name` from `activeCast`/`backgroundCast`. Emit an update ONLY if something changed in this EP: death (`status: "dead"`, `cause`, `location`, `how`, `killerOrSource`), injury/missing (`status: "injured" | "missing"` + `cause`/`location`/`how`), permanent visual change (`visualChange`, e.g. "รอยอักขระรูนสีดำที่อกซ้าย" / "ผ้าคลุมใหม่"), new `aliases`, `faction`, `relationships`, or key `eventSummary`.\n' +
+        '  3) SKIP generic unnamed background extras ("ชาวบ้าน", "คนเดินผ่าน", "ฝูงชน").'
+      : '',
     languageRules,
     '- Keep each shot’s `seconds` realistic for its spoken line (minimum 2.5s; at least spoken_base_chars/11 + 0.8s; last shot + 1.4s).',
   ].filter(Boolean).join('\n\n');
@@ -190,7 +210,8 @@ export function makeSplitChapterPrompt(project, target, style, dir, { styleDiges
       ? '- Style Grammar Digest (skip reading STYLE.md):\n' + styleDigest
       : '- Read ONLY ' + path.join(styleFolder(style), 'STYLE.md') + ' once (quickly) so every shot fits this style’s visual grammar.',
     '- Your job: take the full novel chapter / long story from the user’s latest message and split it into 2–6 gripping, tightly paced Series Episodes (typically 3–5 EPs for a full chapter), each 45–70 seconds (7–11 shots), WITHOUT skipping any major scene, joke, character introduction, or ending cliffhanger!',
-    '- Extract EVERY recurring named character into `characters[]` (with concrete visual `appearance` — hair, height, outfit, colors — and `voiceNote`, e.g. Him/She tone) so visual continuity stays locked across all EPs.',
+    '- Extract EVERY recurring named character into `characters[]` (with `name`, `aliases`, `role`, `importance: "main"|"supporting"|"minor"`, concrete visual `appearance` — hair, height, outfit, colors — `voiceNote`, `faction`, `relationships`, `status`). Skip unnamed generic extras ("ชาวบ้าน", "ฝูงชน").',
+    '- For EACH episode in `episodes[]`, ALSO emit `characterUpdates[]` whenever a character dies (`status: "dead"` + `cause`, `location`, `how`, `killerOrSource`), gets injured/missing, gains a permanent visual mark/outfit (`visualChange`), or shifts faction/relationship IN THAT SPECIFIC EPISODE so the timeline stays episode-accurate!',
     '- Extract any foreign/fantasy proper names or special terms into `glossary[]` (e.g. `{from:"Arcanos", to:"อาคานอส"}`, `{from:"Sevan", to:"เซวาน"}`) so Thai TTS pronounces them cleanly.',
     '- End EVERY episode on a punchy comedic beat, reveal, or cliffhanger hook that makes the viewer eager for the next EP.',
     isVertical
@@ -208,11 +229,11 @@ export function makeSplitChapterPrompt(project, target, style, dir, { styleDiges
   ].join('\n\n');
 }
 
-export function makeVisualPrompt(project, target, style, dir, timeline, { isRevision, imageAllowed, engineFiles = [], engineApiDigest = '', vendorLibs = [], hasCastRig = false, styleMd = '', styleDigest = '' }) {
+export function makeVisualPrompt(project, target, style, dir, timeline, { isRevision, imageAllowed, engineFiles = [], engineApiDigest = '', vendorLibs = [], hasCastRig = false, existingRigSlugs = [], styleMd = '', styleDigest = '' }) {
   const indexPath = path.join(dir, 'index.html');
   const timelinePath = path.join(dir, 'timeline.json');
   // Omit duplicate currentStoryboard because LOCKED VOICE-FIRST TIMELINE carries the exact shot list
-  const context = buildContext(project, target, style, { includeStoryboard: false });
+  const context = buildContext(project, target, style, { includeStoryboard: false, existingRigSlugs });
   const compactTl = compactTimelineForPrompt(timeline);
   const chatHistory = compactChatHistory(target.messages, { maxItems: 6, maxTotalChars: 2400, latestMaxChars: 1000, olderItemMaxChars: 260 });
   const usesThree = /three\.js|three\.module|webgl|3d/i.test(styleMd) || style.renderer === 'three';
@@ -260,7 +281,7 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
           ? 'COZY PAINTED DIORAMA (2.5D MATTE CLAY/WOOD + CHIBI STANDEES) — BESPOKE STORYBOOK ARCHITECTURE:\n' +
             '  * Import Three.js via importmap + your staged `./engine/` modules:\n' +
             '    - `./engine/post_cozy.js`: `makeCozyPost(renderer, scene, camera, W, H, { ssaa: 1.5, ao: true, tiltAmt: 8.5, grainAmt: 0.015 })` -> returns `{ composer, dof, bloom, vig, focusOn }`. Cutout-safe GTAO automatically skips any mesh with `mesh.userData.isCutout = true` (ZERO dark AO rectangle around 2D standees!).\n' +
-            '    - `./engine/diorama_kit.js`: `makePaintedTex`, `makeMatteMat`, `createMoodRig(scene, renderer, post)` (`day` / `dusk` / `night`), `addLanternPost`, `addSculptedTree`, `addStoneArch`, `addCozyCottage`, `addLightShafts`, `addFloatingMotes`, `addGlowSprite`.\n' +
+            '    - `./engine/diorama_kit.js`: `makePaintedTex`, `makeMatteMat`, `createMoodRig(scene, renderer, post)` (auto VSM soft penumbra shadows, wide ±20m frustum, organic dappled outdoor shadow breakup), `addLanternPost`, `addSculptedTree`, `addStoneArch`, `addCozyCottage`, `addLightShafts` (feathered Fresnel + ground-fade volumetric shafts), `addFloatingMotes`, `addGlowSprite`, `createStageLayout` (anti-overlap & sightline guard).\n' +
             '    - `./engine/chibi_actor.js`: `createChibiActor(scene, opts)` for charming 2.5-head Chibi cutout standees (or custom Canvas2D Chibi standees with warm chocolate ink, pastel gouache fills, cream cutout rim, `transparent: false, alphaTest: 0.48`, `MeshDepthMaterial` silhouette shadows, and `userData.isCutout = true`).\n' +
             '  * STRICTLY ZERO PIXEL ART, ZERO NEAREST-FILTER DITHER, ZERO GLOSSY PLASTIC, ZERO RPG DIALOGUE BOXES unless requested! Every 3D surface is smooth matte painted clay/wood/stone (`roughness ~0.92`) under two-temperature light, shadow-casting practical lamps, and warm rounded Thai kinetic captions.'
           : 'For 3D polish, you may consult `.agents/skills/threejs-cinematic-3d/SKILL.md` and use `/core/three/post.js` (DoF + GTAO + Bloom + 2x SSAA) + Poly Haven 2K HDRIs at `/core/assets/polyhaven/photo_studio_loft_hall_2k.hdr` and `/core/assets/polyhaven/lythwood_lounge_2k.hdr`.')
@@ -274,11 +295,21 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
     ? '- OFFLINE CREATIVE CODING LIBRARIES AVAILABLE: ' + vendorLibs.join(', ') + ' (e.g., `rough.js` for hand-drawn sketch/whiteboard lines, `gsap` for deterministic timelines via `tl.time(t)`, `p5.brush` for GPU watercolor/oil/charcoal brushes).'
     : '';
 
-  const castHint = hasCastRig
-    ? '- SERIES VISUAL CONTINUITY: Shared character rig/palette from previous episodes is staged at `./cast.js`. Import or reuse its exact character proportions, colors, and props so characters look identical across episodes!'
-    : project.type === 'series'
-      ? '- SERIES VISUAL CONTINUITY: Keep character colors, proportions, and design constants cleanly grouped at the top of the script so future episodes can stay visually consistent.'
-      : '';
+  const activeSlugs = (context.series?.activeCast || []).map(c => c.slug);
+  const existingRigSet = new Set((existingRigSlugs || []).map(s => String(s || '').toLowerCase()));
+  const missingRigSlugs = activeSlugs.filter(s => !existingRigSet.has(s.toLowerCase()));
+
+  const castHint = project.type === 'series'
+    ? (hasCastRig
+        ? `- SERIES VISUAL CONTINUITY & APPEND-ONLY CAST CONTRACT (./cast.js IS ALREADY STAGED!):\n` +
+          `  * EXISTING CHARACTERS ALREADY BUILT IN ./cast.js: [${existingRigSlugs.join(', ') || 'check ./cast.js'}]. DO NOT delete, rename, or redesign existing base character rigs — import and reuse them directly so characters look 100% identical across episodes!\n` +
+          (missingRigSlugs.length
+            ? `  * NEW CHARACTERS TO APPEND TO ./cast.js: [${missingRigSlugs.join(', ')}] — add ONLY these missing characters to ./cast.js (and register them in \`CAST_MANIFEST\` + \`createCastActor\` / \`renderCastPortrait\`).\n`
+            : `  * All active characters already exist in ./cast.js — reuse them directly; ONLY add \`opts.variant\` / \`opts.variants\` visual overlays (e.g. rune mark, scar, new outfit) if \`series.activeCast[].activeVariants\` requires one!`)
+        : `- SERIES VISUAL CONTINUITY (CREATE REUSABLE ./cast.js FOR THIS SERIES + STYLE):\n` +
+          `  * Create \`${path.join(dir, 'cast.js')}\` holding ALL recurring characters in \`series.activeCast\` so future episodes reuse the EXACT same character rigs without recreating them!\n` +
+          `  * Export \`export const CAST_MANIFEST = { [slug]: { name, variants: ['default', ...] } };\` AND \`export function createCastActor(scene, slug, opts = {})\` (for Three.js/3D styles, returning an Object3D or \`{ group, update }\` — supporting \`opts.variant\` overlays like scars/runes/outfits on top of the locked base rig!) OR \`export function renderCastPortrait(ctx, slug, opts = {})\` (for 2D Canvas styles). Import \`./cast.js\` inside your scenes!`)
+    : '';
 
   const captionRule = project.captions !== false
     ? ((project.captionStyle || 'kinetic') === 'kinetic'
@@ -296,7 +327,10 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
     '- Do NOT run ANY shell commands (NO still.mjs, NO video.mjs, NO readcheck.mjs, NO sheet.py, NO tts, NO ffmpeg, NO fetch_demo.sh). Lemo Studio runs QA checks, rendering, voiceover, music, SFX, and muxing automatically.',
     '- ZERO-WASTE TOKEN RULE: Do NOT call read_file on `timeline.json`, `shots.json`, `STYLE.md`, `SKILL.md`, or `./engine/*.js` — all shot timings, style rules, and engine APIs are ALREADY inline below! Write your files directly in minimal turns.',
     `- ACTIVE STYLE AUTHORITY (${style.name} · ${style.slug}): Render 100% strictly in "${style.name}" using ONLY its staged ./engine/ modules and visual grammar below. If any storyboard shot's "visual" field mentions a different/older medium (such as "HD-2D", "pixel-art", "pixel sprite", "RPG dialogue box", "watercolor", etc.), KEEP that shot's story, setting, subjects, and camera move, but TRANSLATE 100% of the rendering, materials, lighting, and characters into "${style.name}"!`,
-    '- VISUAL POLISH RULES: (a) CAMERA SIGHTLINE CLEARANCE — keep trees, pillars, walls, and foreground props out of the camera-to-subject sightline so main characters/faces are NEVER obstructed; (b) ANTI-WHITEOUT — keep bloom subtle (`strength <= 0.35`, `threshold >= 1.35`) and character emissive `<= 1.2` so faces never clip to solid white.',
+    '- VISUAL POLISH & SPATIAL CRAFT RULES:\n' +
+      '  (a) ZERO OVERLAP & CLEAR SIGHTLINE: In 3D, import `{ createStageLayout }` from `/core/three/scene_craft.js` (or `./engine/diorama_kit.js`), place actors via `layout.placeActor(id, x, z, r)` and props via `layout.placeProp(id, x, z, r)` after `layout.reserveSightline(camPos, heroPos)`, and call `layout.attachGlobalAudit(camera)` so characters/props NEVER clip or block camera sightlines. In 2D Canvas, use `createCanvasLayout(W, H, ratio)` from `/core/lib.js` so elements/labels never stack or collide with subtitles.\n' +
+      '  (b) REALISTIC SOFT SHADOWS & FEATHERED LIGHT (NO HARSH STRAIGHT LINES): In 3D, use `configureSoftShadows(renderer, keyLight, { mode: "pcf", extent: 20, radius: 5.2 })`, optional `addDappledLightOverlay(scene)` for organic outdoor shadow breakup, and `createFeatheredLightShafts(scene, ...)` from `/core/three/scene_craft.js` — NEVER put `castShadow = true` on a lamp’s own pole/arm right next to its PointLight, NEVER draw hard-edged rectangular beam planes cutting straight into the floor, and NEVER use narrow shadow frustums (<16m) that clip shadows in a straight line!\n' +
+      '  (c) ANTI-WHITEOUT: keep bloom subtle (`strength <= 0.35`, `threshold >= 1.35`) and character emissive `<= 1.2` so faces never clip to solid white.',
     '- Write ' + indexPath + ' (plus optional modular `./art.js` & `./scenes.js` inside `' + dir + '` if splitting a rich multi-scene film) and STOP IMMEDIATELY once ' + indexPath + ' is written.',
     engineHint,
     '- Voiceover audio has ALREADY been recorded and measured! At runtime in `index.html`, load `./timeline.json` via `const TL = await fetch("./timeline.json").then(r => r.json());` (contains exact shot timestamps, clean Thai `voice` strings, AND Whisper `words[]` for `drawKineticCaption`) — do NOT hardcode long Thai narration strings or word arrays inside `index.html`!',
@@ -497,15 +531,82 @@ export function describeStreamEvent(line, role) {
       return 'กำลังสร้างภาพประกอบเฉพาะสไตล์…';
     }
     if (/write_to_file|write_file|replace_file_content|edit_file/i.test(raw) || /index\.html/i.test(raw)) {
-      return role === 'plan' ? 'กำลังเขียนโครงสตอรีบอร์ด…' : 'กำลังเขียนโค้ดฉากภาพและแอนิเมชัน…';
+      return role === 'plan' ? 'กำลังเขียนโครงสตอรีบอร์ด…' : role === 'cast' ? 'กำลังสร้างโค้ดตัวละครประจำซีรีส์ (cast.js)…' : 'กำลังเขียนโค้ดฉากภาพและแอนิเมชัน…';
     }
     if (/shots\.json/i.test(raw)) return 'กำลังจัดเรียงฉากลงสตอรีบอร์ด…';
     if (stepType === 'thinking' || /thinking/i.test(stepType)) {
-      return role === 'plan' ? 'กำลังเรียบเรียงโครงเรื่องและจังหวะ…' : 'กำลังออกแบบมุมกล้องและจังหวะการเคลื่อนไหว…';
+      return role === 'plan' ? 'กำลังเรียบเรียงโครงเรื่องและจังหวะ…' : role === 'cast' ? 'กำลังออกแบบรูปลักษณ์และสัดส่วนตัวละคร…' : 'กำลังออกแบบมุมกล้องและจังหวะการเคลื่อนไหว…';
     }
     if (stepType === 'agent_response' && su.state === 'DONE') {
-      return role === 'plan' ? 'กำลังสรุปสตอรีบอร์ด…' : 'กำลังตรวจสอบความสมบูรณ์ของฉากภาพ…';
+      return role === 'plan' ? 'กำลังสรุปสตอรีบอร์ด…' : role === 'cast' ? 'กำลังเตรียมเรนเดอร์พอร์ตเทรตตัวละคร…' : 'กำลังตรวจสอบความสมบูรณ์ของฉากภาพ…';
     }
   } catch { /* ignore */ }
   return null;
+}
+
+export function makeGenerateCastPrompt(project, style, dir, { engineFiles = [], engineApiDigest = '', styleMd = '', styleDigest = '', existingRigSlugs = [], targetChars = [] } = {}) {
+  const castPath = path.join(dir, 'cast.js');
+  const usesThree = /three\.js|three\.module|webgl|3d/i.test(styleMd) || style.renderer === 'three';
+  const existingSet = new Set((existingRigSlugs || []).map(s => String(s || '').toLowerCase()));
+  const missing = targetChars.filter(c => !existingSet.has((c.slug || '').toLowerCase()));
+  const existingWithVars = targetChars.filter(c => existingSet.has((c.slug || '').toLowerCase()) && c.variants?.length);
+
+  return [
+    'HEADLESS LEMO STUDIO CAST RIG BUILDER — FAST CHARACTER-ONLY MODE:',
+    '- Do NOT ask questions. Do NOT run ANY shell commands. Do NOT write index.html or scenes.js.',
+    `- Target output file (EXACT ABSOLUTE PATH): ${castPath}`,
+    `- Style: "${style.name}" (${style.slug} · ${style.category}). Match this style’s EXACT visual grammar!`,
+    styleDigest ? 'Style Grammar Digest:\n' + styleDigest : '',
+    engineFiles.length ? 'Staged Style Engine Files in `./engine/`:\n' + engineFiles.join(', ') + (engineApiDigest ? '\nExports:\n' + engineApiDigest : '') : '',
+    existingRigSlugs.length
+      ? `APPEND-ONLY RULE (CRITICAL): ${castPath} ALREADY EXISTS with built characters [${existingRigSlugs.join(', ')}]. Read ${castPath} once, KEEP ALL existing character builders untouched (NEVER delete or redesign their base look!), APPEND ONLY the missing characters below, and add variant overlays if listed!`
+      : `Create a clean, reusable ${castPath} module for this series in style "${style.name}".`,
+    'REQUIRED EXPORTS IN cast.js:',
+    '1) `export const CAST_MANIFEST = { [slug]: { name, variants: ["default", ...] } };`',
+    usesThree
+      ? '2) `export function createCastActor(scene, slug, opts = {})` -> builds and returns a Three.js `Object3D` or `{ group, update }` centered at x=0, z=0 with feet at y=0 (scale ~1.0–1.8m). Support `opts.variant` (e.g. scars, rune marks, outfits from `variants[]`) as visual overlays on top of the locked base rig! If using `./engine/chibi_actor.js`, call `createChibiActor(scene, ...)` directly; if using `./engine/px.js`, use `PX`, `ramp`, `texOf`, `billboard`.'
+      : '2) `export function renderCastPortrait(ctx, slug, opts = {})` -> draws a crisp, expressive 512x512 character portrait centered on `ctx` (width = `opts.width || 512`, height = `opts.height || 512`) in this style’s exact art medium, supporting `opts.variant` overlays. Also export `export function drawCastCharacter(ctx, slug, x, y, scale, opts = {})` for reuse in scenes!',
+    'MISSING CHARACTERS TO BUILD:\n' + JSON.stringify(missing.map(c => ({
+      slug: c.slug, name: c.name, role: c.role, appearance: c.appearance, status: c.status,
+      variants: (c.variants || []).map(v => ({ id: v.id, label: v.label, description: v.description })),
+    }))),
+    existingWithVars.length
+      ? 'EXISTING CHARACTERS WITH VISUAL VARIANTS TO ENSURE SUPPORTED (keep base rig identical!):\n' + JSON.stringify(existingWithVars.map(c => ({
+          slug: c.slug, name: c.name, variants: c.variants.map(v => ({ id: v.id, label: v.label, description: v.description })),
+        })))
+      : '',
+    'Write/update ' + castPath + ' cleanly and stop immediately with 1 short Thai sentence summarizing the cast rig.',
+  ].filter(Boolean).join('\n\n');
+}
+
+export function makeSyncCastPrompt(project, style) {
+  const episodes = (project.episodes || [])
+    .slice()
+    .sort((a, b) => (Number(a.number) || 0) - (Number(b.number) || 0))
+    .map(ep => ({
+      epNumber: Number(ep.number) || 1,
+      title: ep.title,
+      summary: ep.summary || ep.treatment || '',
+      shots: (ep.shots || []).map(s => ({
+        title: s.title,
+        visual: (s.visual || '').slice(0, 260),
+        voice: (s.voice || '').slice(0, 260),
+      })),
+    }));
+
+  const existingCast = (project.series?.characters || []).map(c => ({
+    slug: c.slug, name: c.name, aliases: c.aliases, role: c.role, status: c.status, appearance: c.appearance,
+  }));
+
+  return [
+    'HEADLESS LEMO STUDIO SERIES CAST ARCHIVIST — RETROACTIVE SCAN MODE:',
+    '- Do NOT ask questions. Do NOT run shell commands. Do NOT write files via write_file — return the complete valid JSON matching the schema directly in your final response!',
+    `- Read all episodes below chronologically (EP 1 -> EP ${episodes.length}) for series "${project.title}" (style: ${style.name}).`,
+    '- Extract EVERY named/important character (skip generic unnamed crowd extras like "ชาวบ้าน"/"คนเดินผ่าน") and track their EXACT episode-by-episode changes into `episodeUpdates[]`:',
+    '  * First appearance: full `name`, `aliases` (Thai/Eng/nicknames), `role`, `importance` ("main"|"supporting"|"minor"), concrete visual `appearance`, `voiceNote`, `faction`, `relationships`, `status`.',
+    '  * Subsequent episodes: match existing characters by exact `slug` / `name` (NEVER duplicate!) and emit an update ONLY when something changes: death (`status: "dead"` + `cause`, `location`, `how`, `killerOrSource`), injury/missing, permanent visual evolution (`visualChange`, e.g. scar/rune/new outfit), faction/relationship shift, or major `eventSummary`.',
+    'Existing Cast Bible (match & avoid duplicates):\n' + JSON.stringify(existingCast),
+    'Series Premise: ' + (project.series?.premise || '(empty — infer a concise Thai premise if helpful)'),
+    'All Episodes Chronologically:\n' + JSON.stringify(episodes),
+  ].join('\n\n');
 }

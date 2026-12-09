@@ -408,3 +408,63 @@ export function drawKineticCaption(ctx, shot, t, opts = {}) {
     pass: true,
   };
 }
+
+/**
+ * Deterministic 2D Canvas Spatial Anti-Overlap Layout Guard.
+ * Prevents 2D actors, callout cards, props, and labels from stacking on top of each other
+ * or colliding with the bottom subtitle safe zone.
+ */
+export function createCanvasLayout(W, H, ratio = '16:9', opts = {}) {
+  const sz = safeZone(W, H, ratio);
+  const pad = opts.pad ?? 12;
+  const boxes = [];
+  if (opts.reserveSubtitles !== false) {
+    const subH = Math.round(H * (ratio === '9:16' ? 0.22 : 0.18));
+    boxes.push({ id: '__subtitles__', x: sz.x, y: H - subH, w: sz.w, h: subH, fixed: true });
+  }
+
+  function intersects(a, b, gap = pad) {
+    return !(a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y);
+  }
+
+  function clampBox(x, y, w, h) {
+    const cx = Math.max(sz.x, Math.min(sz.x + sz.w - w, x));
+    const cy = Math.max(sz.y, Math.min(sz.y + sz.h - h, y));
+    return { x: cx, y: cy };
+  }
+
+  function placeRect(id, x, y, w, h, { allowSubtitleOverlap = false } = {}) {
+    const init = clampBox(x, y, w, h);
+    let cand = { x: init.x, y: init.y, w, h };
+    const blockers = allowSubtitleOverlap ? boxes.filter(b => b.id !== '__subtitles__') : boxes;
+    const collides = c => blockers.some(b => b.id !== id && intersects(c, b));
+
+    let nudged = false;
+    if (collides(cand)) {
+      const steps = [
+        [0, -1], [0, 1], [-1, 0], [1, 0],
+        [-1, -1], [1, -1], [-1, 1], [1, 1],
+      ];
+      outer: for (let mult = 1; mult <= 16; mult++) {
+        const dist = mult * Math.max(24, Math.min(w, h) * 0.35);
+        for (const [dx, dy] of steps) {
+          const p = clampBox(init.x + dx * dist, init.y + dy * dist, w, h);
+          const test = { x: p.x, y: p.y, w, h };
+          if (!collides(test)) {
+            cand = test;
+            nudged = true;
+            break outer;
+          }
+        }
+      }
+    }
+
+    const row = { id, x: Math.round(cand.x), y: Math.round(cand.y), w: Math.round(w), h: Math.round(h), nudged };
+    const idx = boxes.findIndex(b => b.id === id);
+    if (idx >= 0) boxes[idx] = row;
+    else boxes.push(row);
+    return row;
+  }
+
+  return { boxes, safe: sz, placeRect };
+}

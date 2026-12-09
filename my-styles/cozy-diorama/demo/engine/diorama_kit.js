@@ -1,6 +1,14 @@
 // Cozy Painted Diorama — 3D matte clay/wood materials, HD-2D-grade two-temperature lighting rigs,
-// shadow-casting practical lanterns, volumetric billboard light shafts & sculpted storybook props.
+// soft VSM penumbra shadows, organic dappled light, feathered volumetric shafts & StageLayout anti-overlap.
 import * as THREE from 'three';
+import {
+  addDappledLightOverlay,
+  configureSoftShadows,
+  createFeatheredLightShafts,
+  createStageLayout,
+} from '/core/three/scene_craft.js';
+
+export { addDappledLightOverlay, configureSoftShadows, createFeatheredLightShafts, createStageLayout };
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -99,54 +107,9 @@ export function addGlowSprite(parent, color = '#ffc870', scale = 1.4, opacity = 
   return sp;
 }
 
-// Soft camera-facing volumetric light shaft plane (smooth Gaussian bell falloff -> ZERO harsh borders!)
-let _shaftTex = null;
-function getShaftTex() {
-  if (_shaftTex) return _shaftTex;
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 512;
-  const g = c.getContext('2d');
-  const img = g.createImageData(256, 512);
-  const d = img.data;
-  for (let y = 0; y < 512; y++) {
-    const v = y / 511;
-    // Soft fade in at top, gentle fade out toward ground
-    const vy = Math.pow(Math.sin(Math.min(1, v * 1.15) * Math.PI), 1.45) * (1.0 - v * 0.45);
-    for (let x = 0; x < 256; x++) {
-      const u = x / 255;
-      const vx = Math.pow(Math.sin(u * Math.PI), 3.0);
-      const a = Math.max(0, Math.min(255, Math.round(vx * vy * 255)));
-      const idx = (y * 256 + x) * 4;
-      d[idx] = 255; d[idx + 1] = 255; d[idx + 2] = 255; d[idx + 3] = a;
-    }
-  }
-  g.putImageData(img, 0, 0);
-  _shaftTex = new THREE.CanvasTexture(c);
-  return _shaftTex;
-}
-
+// Soft feathered volumetric light shafts (view-angle Fresnel + ground fade -> ZERO harsh straight lines!)
 export function addLightShafts(scene, shafts = []) {
-  const meshes = [];
-  for (const s of shafts) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: s.color || '#fff0c4',
-      alphaMap: getShaftTex(),
-      transparent: true,
-      opacity: s.opacity ?? 0.14,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide
-    });
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(s.width || 2.8, s.height || 9.5), mat);
-    m.position.set(s.x || 0, s.y ?? 3.6, s.z ?? -1.5);
-    m.rotation.z = s.tilt ?? -0.42;
-    m.rotation.y = s.yaw ?? 0.12;
-    m.userData.isCutout = true;
-    m.userData.baseOpacity = mat.opacity;
-    scene.add(m);
-    meshes.push(m);
-  }
-  return meshes;
+  return createFeatheredLightShafts(scene, shafts);
 }
 
 // HD-2D-grade Two-Temperature Mood Rig ('day' | 'dusk' | 'night')
@@ -242,17 +205,11 @@ export function createMoodRig(scene, renderer, post) {
   scene.add(hemi);
 
   const key = new THREE.DirectionalLight('#ffe0a8', 2.75);
-  key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048);
-  key.shadow.camera.near = 1;
-  key.shadow.camera.far = 32;
-  const sc = 9.5;
-  key.shadow.camera.left = -sc; key.shadow.camera.right = sc;
-  key.shadow.camera.top = sc; key.shadow.camera.bottom = -sc;
-  key.shadow.bias = -0.0005;
-  key.shadow.normalBias = 0.025;
-  key.shadow.radius = 4.0;
+  configureSoftShadows(renderer, key, { mode: 'pcf', extent: 20, mapSize: 2048, radius: 5.4, shadowIntensity: 0.72 });
   scene.add(key);
+
+  // Subtle organic dappled outdoor canopy/cloud light breakup (no rigid straight shadow edges!)
+  const dappled = addDappledLightOverlay(scene, { size: 32, y: 0.008, opacity: 0.14, color: '#2b2442', seed: 19 });
 
   const rim = new THREE.DirectionalLight('#9ec0e6', 0.72);
   scene.add(rim);
@@ -292,10 +249,14 @@ export function createMoodRig(scene, renderer, post) {
       post.vig.uniforms.contrast.value = p.contrast;
       post.vig.uniforms.sat.value = p.sat;
     }
+    if (dappled) {
+      dappled.material.opacity = moodName === 'night' ? 0.06 : moodName === 'dusk' ? 0.11 : 0.14;
+      dappled.material.color.set(moodName === 'night' ? '#090e1d' : moodName === 'dusk' ? '#2c1e34' : '#2b2442');
+    }
     return p;
   }
 
-  return { skyDome, hemi, key, rim, frontFill, apply };
+  return { skyDome, hemi, key, rim, frontFill, dappled, apply };
 }
 
 // Shadow-casting practical lantern post (HD-2D signature: every lamp throws real shadows!)
@@ -306,17 +267,18 @@ export function addLanternPost(scene, x, z, mats, opts = {}) {
 
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.26, 0.36, 8), mats.darkStone);
   base.position.y = 0.18; base.castShadow = true; base.receiveShadow = true;
+  // Keep lantern's own thin pole/arm/cap from throwing a giant razor-straight PointLight shadow band across hills!
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.085, 2.2, 8), mats.wood);
-  pole.position.y = 1.24; pole.castShadow = true;
+  pole.position.y = 1.24; pole.castShadow = false; pole.receiveShadow = true;
   const arm = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.075, 0.075), mats.wood);
-  arm.position.set(-0.26, 2.24, 0); arm.castShadow = true;
+  arm.position.set(-0.26, 2.24, 0); arm.castShadow = false;
 
   const lanternPivot = new THREE.Group();
   lanternPivot.position.set(-0.56, 2.20, 0);
   const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.16, 6), mats.darkStone);
   chain.position.y = -0.08;
   const roof = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.19, 6), mats.darkStone);
-  roof.position.y = -0.22; roof.castShadow = true;
+  roof.position.y = -0.22; roof.castShadow = false;
   const lanternGlowMat = new THREE.MeshStandardMaterial({
     color: '#ffebba',
     emissive: '#ffb248',
@@ -335,8 +297,9 @@ export function addLanternPost(scene, x, z, mats, opts = {}) {
     light.castShadow = true;
     light.shadow.mapSize.set(1024, 1024);
     light.shadow.bias = -0.0012;
-    light.shadow.normalBias = 0.03;
-    light.shadow.radius = 3.5;
+    light.shadow.normalBias = 0.035;
+    light.shadow.radius = 6.2;
+    if ('intensity' in light.shadow) light.shadow.intensity = 0.50;
   }
   const halo = addGlowSprite(lanternPivot, '#ffbe60', 1.55, 0.65);
   halo.position.set(0, -0.40, 0.06);

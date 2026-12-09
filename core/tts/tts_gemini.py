@@ -25,7 +25,7 @@ import numpy as np
 import soundfile as sf
 
 SR = 24000
-VER = 2
+VER = 3
 
 DEFAULT_MODEL = 'gemini-3.8-flash-tts'
 FALLBACK_MODELS = [
@@ -172,6 +172,7 @@ def build_director_prompt(transcript, style_prompt='', emotion='', inline_cues=N
     return (
         "# DIRECTOR'S NOTES\n"
         f"{directive}\n"
+        "Voice Continuity Anchor: Maintain consistent close-mic studio presence, steady vocal energy, uniform speaking pace, and stable baseline pitch matching a single continuous recording session.\n"
         "Speak ONLY the exact transcript below. Never read headings, instructions, or punctuation names aloud. "
         "Treat commas as a brief natural breath and ellipses (...) as a dramatic silent pause.\n\n"
         "#### TRANSCRIPT\n"
@@ -259,6 +260,7 @@ _DEAD_MODELS = set()
 _DEAD_PAIRS = set()  # (key_idx, model_id)
 _DEAD_KEYS = set()   # key_idx with invalid/revoked key
 _RR_KEY_CURSOR = 0
+_LOCKED_MODEL = None  # Lock to first working model for uniform timbre across the whole film
 
 
 class QuotaExhaustedError(RuntimeError):
@@ -313,6 +315,7 @@ def _call_gemini_tts(api_key, model_id, voice_name, prompt_text):
     payload = {
         'contents': [{'parts': [{'text': prompt_text}]}],
         'generationConfig': {
+            'temperature': 0.35,
             'responseModalities': ['AUDIO'],
             'speechConfig': {
                 'voiceConfig': {
@@ -361,13 +364,14 @@ def _call_gemini_tts(api_key, model_id, voice_name, prompt_text):
 
 
 def synth_one(api_keys, voice_name, prompt_text, model_id=DEFAULT_MODEL):
-    global _RR_KEY_CURSOR
+    global _RR_KEY_CURSOR, _LOCKED_MODEL
     keys = [api_keys] if isinstance(api_keys, str) else list(api_keys or [])
     keys = [k.strip() for k in keys if str(k or '').strip()]
     if not keys:
         raise RuntimeError('Missing Gemini API key')
 
-    all_models = [model_id] + [m for m in FALLBACK_MODELS if m != model_id]
+    preferred = _LOCKED_MODEL if (_LOCKED_MODEL and _LOCKED_MODEL not in _DEAD_MODELS) else model_id
+    all_models = [preferred] + [m for m in [model_id, *FALLBACK_MODELS] if m != preferred]
     live_models = [m for m in all_models if m not in _DEAD_MODELS] or all_models
     n_keys = len(keys)
 
@@ -392,7 +396,10 @@ def synth_one(api_keys, voice_name, prompt_text, model_id=DEFAULT_MODEL):
         key_tag = f'key#{ki + 1}/{n_keys}' if n_keys > 1 else 'key#1'
         for attempt in range(3):
             try:
-                return _call_gemini_tts(key, m, voice_name, prompt_text)
+                res = _call_gemini_tts(key, m, voice_name, prompt_text)
+                if _LOCKED_MODEL is None:
+                    _LOCKED_MODEL = m
+                return res
             except urllib.error.HTTPError as e:
                 err_body = ''
                 try:
@@ -561,6 +568,7 @@ def build_batch_director_prompt(transcripts, style_prompt='', emotion='', inline
     return (
         "# DIRECTOR'S NOTES\n"
         f"{directive}\n"
+        "Voice Continuity Anchor: Keep uniform microphone proximity, steady speaking pace, consistent vocal timbre, and balanced loudness across ALL paragraphs below.\n"
         "Speak ONLY the exact transcript paragraphs below in order. Never read headings, instructions, or punctuation names aloud. "
         "Leave a clean, distinct ~1.2 second silent pause between each paragraph separated by '...' before speaking the next paragraph.\n\n"
         "#### TRANSCRIPT\n"

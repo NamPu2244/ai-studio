@@ -8,6 +8,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { active, cancel, connection, ensureVoicePreview, previewShotVoice, snapshot, startJob, subscribeJob } from './jobs.mjs';
+import { seriesCastDir } from './jobs/qa.mjs';
 import { buildFlowPack, FLOW_STYLE_LOCKS } from '../core/flow/flow_pack.mjs';
 import { addEpisode, allVoices, catalog, createProject, DEFAULT_GEMINI_TTS_MODEL, deleteEpisode, deleteProject, findStyle, formats, geminiVoices, musicPalettes, persist, problem, projectDir, projects, readProject, readStudioSettings, readVoiceProfiles, root, saveStudioSettings, saveVoiceProfiles, seed, slug, styleFolder, targetOf, text, updateEpisode, updateProject, voiceStylePresets } from './store.mjs';
 
@@ -683,6 +684,48 @@ async function route(req, res) {
       tl = { totalDuration: Math.round(cur * 100) / 100, shots };
     }
     return send(res, 200, { runId, timeline: tl });
+  }
+
+  // Cast Bible Portrait Serving + Lock Toggle + 1-Click Rollback
+  if (arg === 'cast-portrait' && extra && read) {
+    const project = await readProject(action);
+    const styleKey = url.searchParams.get('style') || project.style || 'default';
+    const file = path.basename(extra);
+    if (!/\.(png|jpg|jpeg|webp)$/i.test(file)) throw problem(404, 'ไม่พบภาพพอร์ตเทรตตัวละคร');
+    const base = path.join(seriesCastDir(action, styleKey), 'portraits');
+    const mime = formats.get(path.extname(file).toLowerCase()) || 'image/png';
+    return serveFile(req, res, base, file, mime, { cache: Boolean(url.searchParams.get('v')) });
+  }
+  if (arg === 'cast-lock' && !extra && method === 'POST') {
+    const input = await body(req);
+    return send(res, 200, await mutate(action, async p => {
+      const charId = String(input?.characterId || '');
+      const chars = p.series?.characters || [];
+      const idx = chars.findIndex(c => c.id === charId || c.slug === charId);
+      if (idx < 0) throw problem(404, 'ไม่พบตัวละครนี้ใน Cast Bible');
+      chars[idx] = { ...chars[idx], locked: Boolean(input?.locked) };
+      p.series.characters = chars;
+      p.revision++;
+      p.updatedAt = new Date().toISOString();
+      await persist(p);
+      return projectView(p);
+    }));
+  }
+  if (arg === 'cast-rollback' && !extra && method === 'POST') {
+    const input = await body(req);
+    return send(res, 200, await mutate(action, async p => {
+      const hist = p.series?.castHistory || [];
+      if (!hist.length) throw problem(400, 'ยังไม่มีประวัติการอัปเดตตัวละครสำหรับย้อนกลับ');
+      const idx = input?.historyId ? hist.findIndex(h => h.id === input.historyId) : 0;
+      if (idx < 0) throw problem(404, 'ไม่พบจุดย้อนกลับที่เลือก');
+      const snap = hist[idx];
+      p.series.characters = snap.characters || [];
+      p.series.castHistory = hist.slice(idx + 1);
+      p.revision++;
+      p.updatedAt = new Date().toISOString();
+      await persist(p);
+      return { rolledBackTo: snap.summary || snap.at, project: projectView(p) };
+    }));
   }
 
   // Run still preview (QA frames per shot)

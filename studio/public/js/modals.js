@@ -4,6 +4,8 @@
  */
 import {
   activeTarget,
+  castPortraitUrl,
+  castStatusInfo,
   cleanupModalMedia,
   currentProfile,
   dialog,
@@ -455,21 +457,143 @@ export function openExpand(kind) {
 
   if (kind === 'cast' && p) {
     const chars = p.series?.characters || [];
-    openModal('ตัวละคร & โลกของซีรีส์',
-      '<form data-form="save-cast" style="display:flex;flex-direction:column;gap:14px">' +
-      '<label class="field">โลกของเรื่อง / ธีมหลัก<textarea name="premise" rows="3">' + esc(p.series?.premise || '') + '</textarea></label>' +
-      '<div id="cast-rows" class="item-list">' +
-      (chars.length ? chars : [{ id: '', name: '', role: 'ตัวเอก', appearance: '', voiceNote: '' }]).map(ch =>
-        '<div class="item-card cast-row" data-char-id="' + esc(ch.id || '') + '"><div class="item-row"><strong style="font-size:13px">ข้อมูลตัวละคร</strong>' +
-        '<button type="button" class="icon-btn xs" data-action="del-cast-row" title="ลบตัวละครนี้">' + ic('trash') + '</button></div>' +
-        '<div class="row-2"><label class="field">ชื่อตัวละคร<input name="cname" value="' + esc(ch.name) + '"></label>' +
-        '<label class="field">บทบาท<input name="crole" value="' + esc(ch.role) + '"></label></div>' +
-        '<label class="field">ลักษณะ / ชุด / โทนสี (คงที่ทุก EP)<input name="capp" value="' + esc(ch.appearance) + '"></label>' +
-        '<label class="field">โทนเสียง / นิสัยการพูด (เช่น เสียง Him สุขุม / เสียง She สดใส)<input name="cvoice" value="' + esc(ch.voiceNote || '') + '"></label></div>').join('') +
+    const castHist = p.series?.castHistory || [];
+    const filter = state.castFilter || 'all';
+    const running = isRunning(p);
+    const counts = {
+      all: chars.length,
+      main: chars.filter(c => c.importance === 'main').length,
+      supporting: chars.filter(c => c.importance !== 'main' && c.status !== 'dead').length,
+      dead: chars.filter(c => c.status === 'dead').length,
+    };
+    const filtered = chars.filter(c => {
+      if (filter === 'main') return c.importance === 'main';
+      if (filter === 'supporting') return c.importance !== 'main' && c.status !== 'dead';
+      if (filter === 'dead') return c.status === 'dead';
+      return true;
+    });
+
+    const castCardHtml = ch => {
+      const st = castStatusInfo(ch.status);
+      const purl = castPortraitUrl(p, ch);
+      const initials = esc(String(ch.name || '?').trim().slice(0, 2).toUpperCase());
+      const showFate = ch.status && ch.status !== 'alive';
+      const fate = ch.fate || {};
+      const variants = ch.variants || [];
+      const rels = ch.relationships || [];
+      const events = ch.events || [];
+      const voiceOpts = '<option value="">ใช้เสียงหลักของซีรีส์</option>' + voiceOptionsGrouped(state.voices.filter(v => v.id !== 'upload' && v.id !== 'none'), ch.voiceId || '');
+
+      return '<div class="item-card cast-row cast-card' + (ch.status === 'dead' ? ' is-dead' : '') + (ch.locked ? ' is-locked' : '') + '" data-char-id="' + esc(ch.id || '') + '" data-char-slug="' + esc(ch.slug || '') + '">' +
+        '<div class="cast-card-top">' +
+          '<div class="cast-portrait' + (ch.status === 'dead' ? ' is-dead' : '') + '">' +
+            (purl ? '<img src="' + esc(purl) + '" alt="' + esc(ch.name) + '">' : '<span>' + initials + '</span>') +
+            '<span class="cast-portrait-badge">' + st.emoji + '</span>' +
+          '</div>' +
+          '<div class="cast-card-head-fields">' +
+            '<div class="item-row">' +
+              '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+                '<span class="pill ' + st.cls + '">' + st.emoji + ' ' + esc(st.label) + '</span>' +
+                (ch.slug ? '<span class="pill" style="font-family:var(--font-mono);font-size:10.5px">' + esc(ch.slug) + '</span>' : '') +
+                (ch.firstSeenEp ? '<span class="pill" style="font-size:10.5px">EP ' + String(ch.firstSeenEp).padStart(2, '0') + (ch.lastSeenEp && ch.lastSeenEp !== ch.firstSeenEp ? '–' + String(ch.lastSeenEp).padStart(2, '0') : '') + '</span>' : '') +
+              '</div>' +
+              '<div style="display:flex;align-items:center;gap:6px">' +
+                (ch.id
+                  ? '<button type="button" class="btn sm ' + (ch.locked ? 'accent' : 'soft') + '" data-action="toggle-cast-lock" data-value="' + esc(ch.id) + '" data-locked="' + (ch.locked ? '1' : '0') + '" title="ล็อกไม่ให้ AI แก้ทับตัวละครนี้">' + (ch.locked ? '🔒 ล็อกอยู่' : '🔓 ไม่ล็อก') + '</button>'
+                  : '') +
+                '<button type="button" class="icon-btn xs" data-action="del-cast-row" title="ลบตัวละครนี้">' + ic('trash') + '</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="row-3">' +
+              '<label class="field">ชื่อตัวละคร<input name="cname" value="' + esc(ch.name) + '" required></label>' +
+              '<label class="field">สถานะชีวิต<select name="cstatus">' +
+                '<option value="alive"' + (ch.status === 'alive' || !ch.status ? ' selected' : '') + '>🟢 ยังมีชีวิต</option>' +
+                '<option value="injured"' + (ch.status === 'injured' ? ' selected' : '') + '>🩹 บาดเจ็บ</option>' +
+                '<option value="missing"' + (ch.status === 'missing' ? ' selected' : '') + '>❓ หายสาบสูญ</option>' +
+                '<option value="dead"' + (ch.status === 'dead' ? ' selected' : '') + '>💀 เสียชีวิต</option>' +
+                '<option value="unknown"' + (ch.status === 'unknown' ? ' selected' : '') + '>❔ ไม่ทราบชะตากรรม</option>' +
+              '</select></label>' +
+              '<label class="field">ระดับความสำคัญ<select name="cimp">' +
+                '<option value="main"' + (ch.importance === 'main' ? ' selected' : '') + '>ตัวหลัก (Main)</option>' +
+                '<option value="supporting"' + (ch.importance === 'supporting' || !ch.importance ? ' selected' : '') + '>ตัวสมทบ (Supporting)</option>' +
+                '<option value="minor"' + (ch.importance === 'minor' ? ' selected' : '') + '>ตัวประกอบมีบท (Minor)</option>' +
+              '</select></label>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="cast-fate-box"' + (showFate || fate.cause || fate.location || fate.how ? '' : ' hidden') + '>' +
+          '<div class="cast-fate-title">' + st.emoji + ' รายละเอียดสถานะ / จุดจบ</div>' +
+          '<div class="row-3">' +
+            '<label class="field">EP ที่เกิดเหตุ<input name="cfate_ep" type="number" min="0" max="999" value="' + esc(fate.ep || '') + '" placeholder="เช่น 4"></label>' +
+            '<label class="field">สาเหตุ (เพราะอะไร)<input name="cfate_cause" value="' + esc(fate.cause || '') + '" placeholder="เช่น โดนกับดักพิษ"></label>' +
+            '<label class="field">สถานที่ (ที่ไหน)<input name="cfate_loc" value="' + esc(fate.location || '') + '" placeholder="เช่น ห้องโถงใต้ดิน"></label>' +
+          '</div>' +
+          '<label class="field">เหตุการณ์ (ยังไง)<input name="cfate_how" value="' + esc(fate.how || '') + '" placeholder="อธิบายเหตุการณ์ที่เกิดขึ้น"></label>' +
+        '</div>' +
+        '<div class="row-3">' +
+          '<label class="field">บทบาท<input name="crole" value="' + esc(ch.role || '') + '"></label>' +
+          '<label class="field">ชื่อเรียก / ฉายา (คั่นด้วย , กันสร้างซ้ำ)<input name="caliases" value="' + esc((ch.aliases || []).join(', ')) + '" placeholder="เช่น Claus, ผู้ตื่น"></label>' +
+          '<label class="field">ฝ่าย / สังกัด<input name="cfaction" value="' + esc(ch.faction || '') + '" placeholder="เช่น ภาคีอัศวิน"></label>' +
+        '</div>' +
+        '<label class="field">รูปลักษณ์ต้นแบบ (ล็อกหน้าตา/ชุดหลักไว้ทุก EP)<input name="capp" value="' + esc(ch.appearance || '') + '"></label>' +
+        '<div class="row-2">' +
+          '<label class="field">เสียงพากย์ประจำตัว (ล็อกเสียงทุก EP)<select name="cvoiceId">' + voiceOpts + '</select></label>' +
+          '<label class="field">โทนเสียง / นิสัยการพูด<input name="cvoice" value="' + esc(ch.voiceNote || '') + '" placeholder="เช่น สุขุม พูดช้า"></label>' +
+        '</div>' +
+        (variants.length || rels.length
+          ? '<div class="cast-meta-chips">' +
+              variants.map(v => '<span class="pill series" title="' + esc(v.description) + '">🎨 ' + (v.sinceEp ? 'EP ' + String(v.sinceEp).padStart(2, '0') + ': ' : '') + esc(v.label) + '</span>').join('') +
+              rels.map(r => '<span class="pill" title="' + esc(r.target + ': ' + r.relation) + '">🤝 ' + esc(r.target) + ' (' + esc(r.relation) + ')</span>').join('') +
+            '</div>'
+          : '') +
+        (events.length
+          ? '<details class="sb-more"><summary><span>📜 Timeline เหตุการณ์ (' + events.length + ')</span><small>เรียงตามเลข EP</small></summary>' +
+              '<div class="cast-timeline">' +
+              events.map(ev => {
+                const evSt = ev.statusAfter ? castStatusInfo(ev.statusAfter) : null;
+                return '<div class="cast-ev-row"><span class="cast-ev-ep">EP ' + String(ev.ep || 1).padStart(2, '0') + '</span>' +
+                  '<div class="cast-ev-body">' +
+                    (evSt ? '<strong>' + evSt.emoji + ' ' + esc(evSt.label) + '</strong> · ' : '') +
+                    esc(ev.summary || ev.how || ev.cause || ev.visualChange || '') +
+                    (ev.location ? ' <span class="muted">(' + esc(ev.location) + ')</span>' : '') +
+                  '</div></div>';
+              }).join('') +
+              '</div></details>'
+          : '') +
+        '</div>';
+    };
+
+    const lastHist = castHist[0];
+    openModal('ตัวละคร & โลกของซีรีส์ (' + chars.length + ' ตัว · ' + esc(findStyle(p.style)?.name || p.style) + ')',
+      '<div class="cast-toolbar">' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button type="button" class="btn sm soft" data-action="sync-cast"' + (running ? ' disabled' : '') + '>🔍 สแกน EP เก่าเข้าคลัง</button>' +
+          '<button type="button" class="btn sm accent" data-action="generate-cast"' + (running || !chars.length ? ' disabled' : '') + '>✨ เจนโค้ด + เรนเดอร์รูปตัวละคร</button>' +
+          '<button type="button" class="btn sm" data-action="rollback-cast"' + (running || !castHist.length ? ' disabled' : '') + (lastHist ? ' title="' + esc(lastHist.summary) + '"' : '') + '>↩️ ย้อนกลับล่าสุด' + (castHist.length ? ' (' + castHist.length + ')' : '') + '</button>' +
+        '</div>' +
+        '<div class="seg">' +
+          '<button type="button" class="seg-btn" data-action="cast-filter" data-value="all" aria-pressed="' + (filter === 'all') + '">ทั้งหมด (' + counts.all + ')</button>' +
+          '<button type="button" class="seg-btn" data-action="cast-filter" data-value="main" aria-pressed="' + (filter === 'main') + '">ตัวหลัก (' + counts.main + ')</button>' +
+          '<button type="button" class="seg-btn" data-action="cast-filter" data-value="supporting" aria-pressed="' + (filter === 'supporting') + '">สมทบ (' + counts.supporting + ')</button>' +
+          '<button type="button" class="seg-btn" data-action="cast-filter" data-value="dead" aria-pressed="' + (filter === 'dead') + '">💀 เสียชีวิต (' + counts.dead + ')</button>' +
+        '</div>' +
       '</div>' +
-      '<div><button type="button" class="btn sm" data-action="add-cast-row">' + ic('plus') + ' เพิ่มตัวละคร</button></div>' +
-      '<div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-action="close-modal">ปิด</button>' +
-      '<button type="submit" class="btn accent">บันทึกข้อมูลซีรีส์</button></div></form>', true, 'cast');
+      '<form data-form="save-cast" style="display:flex;flex-direction:column;gap:14px">' +
+      '<label class="field">โลกของเรื่อง / ธีมหลัก<textarea name="premise" rows="2">' + esc(p.series?.premise || '') + '</textarea></label>' +
+      '<div id="cast-rows" class="item-list">' +
+      (filtered.length
+        ? filtered.map(castCardHtml).join('')
+        : (chars.length
+            ? '<div class="empty-note">ไม่มีตัวละครในหมวดนี้</div>'
+            : castCardHtml({ id: '', slug: '', name: '', role: 'ตัวเอก', importance: 'main', status: 'alive', appearance: '', aliases: [], voiceId: '', voiceNote: '', faction: '', variants: [], relationships: [], events: [] }))) +
+      '</div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<button type="button" class="btn sm" data-action="add-cast-row">' + ic('plus') + ' เพิ่มตัวละครเอง</button>' +
+        '<div style="display:flex;gap:8px">' +
+          '<button type="button" class="btn" data-action="close-modal">ปิด</button>' +
+          '<button type="submit" class="btn accent">บันทึกข้อมูลซีรีส์</button>' +
+        '</div>' +
+      '</div></form>', true, 'cast');
     return;
   }
 

@@ -662,6 +662,55 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(4px
 .live-bar-ctrl { display: flex; align-items: center; gap: 10px; }
 .live-chips { display: flex; gap: 6px; flex-wrap: wrap; max-height: 92px; overflow-y: auto; }
 
+/* Living Cast Gallery & Cards */
+.cast-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border);
+}
+.cast-chip {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+  padding: 3px 9px 3px 4px; border-radius: 999px; font-size: 12px; transition: all 0.14s ease;
+}
+.cast-chip:hover:not(:disabled) { border-color: var(--series); background: var(--series-soft); }
+.cast-chip.is-dead { opacity: 0.72; text-decoration: line-through; background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+.cast-chip-img { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid rgba(0,0,0,0.08); }
+.cast-chip-dot { font-size: 12px; line-height: 1; padding-left: 2px; }
+.cast-card { display: flex; flex-direction: column; gap: 10px; }
+.cast-card.is-dead { border-color: #fecaca; background: linear-gradient(180deg, #fff9f9 0%, #ffffff 100%); }
+.cast-card.is-locked { border-color: #c7d2fe; box-shadow: inset 3px 0 0 var(--series); }
+.cast-card-top { display: flex; gap: 12px; align-items: flex-start; }
+.cast-card-head-fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.cast-portrait {
+  position: relative; width: 78px; height: 78px; border-radius: 14px; overflow: hidden; flex-shrink: 0;
+  background: linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%); color: var(--series);
+  border: 1.5px solid var(--border-strong); display: flex; align-items: center; justify-content: center;
+  font-size: 24px; font-weight: 800;
+}
+.cast-portrait.is-dead { filter: grayscale(0.55); border-color: #fca5a5; }
+.cast-portrait img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cast-portrait-badge {
+  position: absolute; right: 4px; bottom: 4px; width: 22px; height: 22px; border-radius: 50%;
+  background: rgba(255,255,255,0.92); display: flex; align-items: center; justify-content: center;
+  font-size: 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.18);
+}
+.cast-fate-box {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px;
+  background: #fef2f2; border: 1px solid #fecaca;
+}
+.cast-fate-title { font-size: 12px; font-weight: 700; color: #991b1b; }
+.cast-meta-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cast-timeline { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; }
+.cast-ev-row { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; line-height: 1.45; }
+.cast-ev-ep {
+  flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+  color: var(--series); background: var(--series-soft); padding: 1px 7px; border-radius: 999px;
+}
+.cast-ev-body { color: var(--ink); }
+.cast-ev-body .muted { color: var(--muted); }
+.pill.danger { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+.empty-note { padding: 18px; text-align: center; font-size: 13px; color: var(--muted); border: 1px dashed var(--border); border-radius: 12px; }
+
 @media (max-width: 1080px) {
   .bento-grid { grid-template-columns: 1fr; }
   .chat-block, .chat-block.series-height { position: static; height: 520px; max-height: none; }

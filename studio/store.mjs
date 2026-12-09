@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanCastCharacters, cleanCastHistory } from './cast-engine.mjs';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const slug = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -397,14 +398,11 @@ export function cleanGlossary(input) {
 }
 
 export function cleanCharacters(input) {
-  if (!Array.isArray(input)) return [];
-  return input.slice(0, 20).map(c => ({
-    id: slug.test(c?.id || '') ? c.id : randomUUID(),
-    name: text(c?.name, 80) || 'ตัวละคร',
-    role: text(c?.role, 80),
-    appearance: text(c?.appearance, 500),
-    voiceNote: text(c?.voiceNote, 200),
-  })).filter(c => c.name);
+  return cleanCastCharacters(input, { isValidVoiceId: isSynthVoiceId });
+}
+
+export function cleanSeriesHistory(input) {
+  return cleanCastHistory(input, { isValidVoiceId: isSynthVoiceId });
 }
 
 export function makeEpisode(number = 1, input = {}) {
@@ -460,11 +458,12 @@ function normalizeProject(raw) {
     p.messages = p.brief ? [{ id: randomUUID(), role: 'user', text: p.brief, at: p.updatedAt || new Date().toISOString() }] : [];
   }
   if (!p.series || typeof p.series !== 'object') {
-    p.series = { premise: '', characters: [] };
+    p.series = { premise: '', characters: [], castHistory: [] };
   } else {
     p.series = {
       premise: text(p.series.premise, 4000),
       characters: cleanCharacters(p.series.characters),
+      castHistory: cleanSeriesHistory(p.series.castHistory),
     };
   }
   if (p.type === 'series') {
@@ -597,6 +596,7 @@ export async function createProject(input, styles = []) {
   const series = {
     premise: text(input?.series?.premise || input?.premise, 4000),
     characters: cleanCharacters(input?.series?.characters || input?.characters),
+    castHistory: cleanSeriesHistory(input?.series?.castHistory),
   };
   const episodes = type === 'series'
     ? [makeEpisode(1, { title: text(input?.firstEpisodeTitle, 100) || 'ตอนที่ 1', durationMode, duration })]
@@ -766,9 +766,27 @@ export function updateProject(project, input, styles) {
   }
   if (input.glossary !== undefined) next.glossary = cleanGlossary(input.glossary);
   if (input.series !== undefined) {
+    const prevById = new Map((project.series?.characters || []).map(c => [c.id, c]));
+    const mergedIncoming = Array.isArray(input.series?.characters)
+      ? input.series.characters.map(c => {
+          const prev = c?.id ? prevById.get(c.id) : null;
+          if (!prev) return c;
+          return {
+            ...prev,
+            ...c,
+            portraits: c.portraits !== undefined ? c.portraits : prev.portraits,
+            events: c.events !== undefined ? c.events : prev.events,
+            variants: c.variants !== undefined ? c.variants : prev.variants,
+            relationships: c.relationships !== undefined ? c.relationships : prev.relationships,
+          };
+        })
+      : (project.series?.characters || []);
     next.series = {
-      premise: text(input.series?.premise, 4000),
-      characters: cleanCharacters(input.series?.characters),
+      premise: input.series?.premise !== undefined ? text(input.series.premise, 4000) : (project.series?.premise || ''),
+      characters: cleanCharacters(mergedIncoming),
+      castHistory: input.series?.castHistory !== undefined
+        ? cleanSeriesHistory(input.series.castHistory)
+        : cleanSeriesHistory(project.series?.castHistory),
     };
   }
   if (project.type === 'series' && input.activeEpisodeId && project.episodes.some(e => e.id === input.activeEpisodeId)) {

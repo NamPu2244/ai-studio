@@ -42,7 +42,7 @@ export async function bootHd2d({
   renderer.setSize(W, H, false);
   renderer.domElement.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;display:block';
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -60,6 +60,8 @@ export async function bootHd2d({
   const camera = new THREE.PerspectiveCamera(fov, W / H, near, far);
   camera.position.set(0, 6.5, 16);
   camera.lookAt(0, 1.5, 0);
+  window.__LEMO_SCENE = scene;
+  window.__LEMO_CAMERA = camera;
 
   const post = makePost(renderer, scene, camera, W, H, { ssaa: Math.min(2, Math.max(1, ssaa)) });
   // Safe anti-whiteout filmic bloom & tilt-shift defaults (can be overridden per scene)

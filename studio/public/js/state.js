@@ -62,6 +62,7 @@ export const state = {
   chatMode: 'discuss',
   styleQuery: '',
   styleCat: '',
+  castFilter: 'all',
   previewVoice: '',
   previewShotIdx: -1,
   previewMusic: false,
@@ -110,6 +111,26 @@ export function formatElapsed(startedAt) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
   const s = String(sec % 60).padStart(2, '0');
   return `${m}:${s}`;
+}
+
+export const CAST_STATUS = {
+  alive:   { label: 'ยังมีชีวิต', emoji: '🟢', cls: 'ok' },
+  injured: { label: 'บาดเจ็บ', emoji: '🩹', cls: 'warn' },
+  missing: { label: 'หายสาบสูญ', emoji: '❓', cls: 'warn' },
+  dead:    { label: 'เสียชีวิต', emoji: '💀', cls: 'danger' },
+  unknown: { label: 'ไม่ทราบชะตากรรม', emoji: '❔', cls: '' },
+};
+
+export function castStatusInfo(status) {
+  return CAST_STATUS[status] || CAST_STATUS.alive;
+}
+
+export function castPortraitUrl(p, ch) {
+  const styleKey = p?.style || 'default';
+  const entry = ch?.portraits?.[styleKey];
+  if (!entry?.file) return '';
+  return '/api/projects/' + encodeURIComponent(p.id) + '/cast-portrait/' + encodeURIComponent(entry.file) +
+    '?style=' + encodeURIComponent(styleKey) + '&v=' + encodeURIComponent(entry.updatedAt || '1');
 }
 
 export function voiceOptionsGrouped(list, selectedId) {

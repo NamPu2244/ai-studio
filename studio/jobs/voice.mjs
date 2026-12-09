@@ -500,13 +500,16 @@ export async function prepareVoiceAndTimeline(job, project, shots, workDir, { lo
           if (settings?.geminiFallbackLocal !== false && missingRows.length && (isQuota || gmErr)) {
             const fbVoice = settings?.geminiFallbackVoice || 'clone-him';
             const doneCount = geminiRows.length - missingRows.length;
+            // UNIFORM VOICE GUARANTEE: NEVER mix Gemini for first half + Local Clone for second half!
+            // Re-synthesize ALL geminiRows with the fallback local voice so 100% of the film has one seamless narrator voice.
+            const uniformRows = geminiRows;
             const msg = doneCount > 0
-              ? `Gemini TTS โควต้าเต็มทุกคีย์ (พากย์แล้ว ${doneCount}/${geminiRows.length} ฉาก) — สลับไปพากย์อีก ${missingRows.length} ฉากด้วยเสียง Local (${fbVoice}) อัตโนมัติ…`
+              ? `Gemini TTS โควต้าเต็มกลางเรื่อง (${doneCount}/${geminiRows.length} ฉาก) — พากย์ใหม่ทั้ง ${uniformRows.length} ฉากด้วยเสียง Local (${fbVoice}) เพื่อให้เนื้อเสียงสม่ำเสมอทั้งคลิป…`
               : `Gemini TTS โควต้าเต็มทุกคีย์ — สลับไปพากย์ทั้งเรื่องด้วยเสียง Local (${fbVoice}) อัตโนมัติ…`;
             log(job, msg);
-            setStage(job, 'voice', 22, msg, `local fallback: ${fbVoice} (${missingRows.length} shots)`);
+            setStage(job, 'voice', 22, msg, `uniform local fallback: ${fbVoice} (${uniformRows.length} shots)`);
             const fbFile = path.join(voiceDir, 'lines-gemini-fallback.json');
-            await atomicJson(fbFile, missingRows.map(l => ({
+            await atomicJson(fbFile, uniformRows.map(l => ({
               id: l.id, text: l.text, say: l.say, voice: fbVoice, ...(l.emotion ? { emotion: l.emotion } : {}),
             })));
             const fbArgs = ['core/tts/tts_clone.py', fbFile, voiceDir, '--step', '32', '--cache-dir', sharedTtsCacheDir];
@@ -608,6 +611,7 @@ export async function prepareVoiceAndTimeline(job, project, shots, workDir, { lo
       visual: sh.visual,
       voice: stripVoiceTags(sh.voice),
       speaker: sh.speaker || '',
+      emotion: sh.emotion || '',
       camera: sh.camera || '',
       mood: sh.mood || '',
       sfx: sh.sfx || '',
@@ -668,6 +672,22 @@ export async function prepareVoiceAndTimeline(job, project, shots, workDir, { lo
       '    use_pb = True',
       'except Exception:',
       '    board = None',
+      'def level_shot_rms(y, emotion=""):',
+      '    peak = float(np.abs(y).max()) if len(y) else 0.0',
+      '    if peak < 1e-4: return y',
+      '    active = y[np.abs(y) >= peak * 0.08]',
+      '    if len(active) < 64: active = y',
+      '    rms = float(np.sqrt(np.mean(active * active)))',
+      '    if rms < 1e-5: return y',
+      '    emo = str(emotion or "").strip().lower()',
+      '    # Target -18.5 dBFS RMS (~0.118), preserving natural acting contrast for whisper/shout',
+      '    target = 0.079 if emo in ("whisper", "inner", "quietly", "กระซิบ") else (0.140 if emo in ("shout", "angry", "โกรธ") else 0.118)',
+      '    max_g = 10.0 ** (8.0 / 20.0)  # clamp within +/- 8 dB',
+      '    gain = max(1.0 / max_g, min(max_g, target / rms))',
+      '    y = y * gain',
+      '    pk = float(np.abs(y).max())',
+      '    if pk > 0.94: y = y * (0.92 / pk)',
+      '    return y.astype(np.float32)',
       'for item in meta["shots"]:',
       '    if not item.get("voiceDuration"):',
       '        continue',
@@ -677,8 +697,9 @@ export async function prepareVoiceAndTimeline(job, project, shots, workDir, { lo
       '    if sr != SR: y = soxr.resample(y, sr, SR, quality="HQ")',
       '    max_slot = max(0.35, float(item["end"]) - float(item["voiceStart"]) - 0.08)',
       '    cur_dur = len(y) / SR',
-      '    if cur_dur > max_slot + 0.05:',
-      '        ratio = min(1.35, cur_dur / max_slot)',
+      '    if cur_dur > max_slot + 0.06:',
+      '        # Cap atempo at 1.12x so narration NEVER sounds rushed or unnatural',
+      '        ratio = min(1.12, cur_dur / max_slot)',
       '        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:',
       '            tmp_out = tf.name',
       '        try:',
@@ -694,10 +715,18 @@ export async function prepareVoiceAndTimeline(job, project, shots, workDir, { lo
       '            fade = min(int(0.06 * SR), max_n)',
       '            y = y[:max_n].copy()',
       '            y[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)',
+      '    # Per-shot RMS leveling BEFORE Pedalboard so every shot enters EQ/Compressor at identical loudness',
+      '    y = level_shot_rms(y, item.get("emotion", ""))',
       '    if use_pb and board is not None:',
       '        y = board(y.reshape(1, -1), SR)[0]',
       '    else:',
       '        y = compress(y, thr=0.25, ratio=3.5)',
+      '    # Smooth 8ms edge fades to prevent clicks between shots',
+      '    fn = min(int(0.008 * SR), len(y) // 4)',
+      '    if fn > 2:',
+      '        y = y.copy()',
+      '        y[:fn] *= np.linspace(0.0, 1.0, fn, dtype=np.float32)',
+      '        y[-fn:] *= np.linspace(1.0, 0.0, fn, dtype=np.float32)',
       '    add(buf, y, float(item["voiceStart"]), gain=0.92, pan=0.0)',
       'out = np.column_stack([limit(buf[:, 0], 0.95), limit(buf[:, 1], 0.95)])',
       'sf.write(out_wav, out, SR)',

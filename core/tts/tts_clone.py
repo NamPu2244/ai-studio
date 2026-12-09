@@ -42,7 +42,30 @@ def _sf_load(filepath, *args, **kwargs):
 torchaudio.load = _sf_load
 
 SR = 24000
-NORM_VER = 6
+NORM_VER = 7
+
+
+def _level_active_rms(y, target_rms=0.118, max_db=7.5):
+    """Level active speech RMS smoothly while keeping soft dynamics and avoiding clipping."""
+    y = np.asarray(y, dtype=np.float32)
+    if len(y) < 16:
+        return y
+    peak = float(np.abs(y).max())
+    if peak < 1e-4:
+        return y
+    active = y[np.abs(y) >= peak * 0.08]
+    if len(active) < 16:
+        active = y
+    rms = float(np.sqrt(np.mean(active * active)))
+    if rms < 1e-5:
+        return y
+    max_g = 10.0 ** (max_db / 20.0)
+    gain = max(1.0 / max_g, min(max_g, target_rms / rms))
+    out = y * gain
+    new_peak = float(np.abs(out).max())
+    if new_peak > 0.94:
+        out = out * (0.92 / new_peak)
+    return out.astype(np.float32)
 
 # Exact IPA overrides for Thai slang/loanwords where f5_tts_th's G2P drops -w or turns -ล into -n
 # (e.g. ชิล -> tɕʰin "ชิน", ชิว -> tɕʰíʔ "ชิ", ฮีล/ฮิล -> hiː "ฮี", ฟีลกู๊ด -> fiː lákúːt, บิวตี้ -> bìʔ wátîː)
@@ -981,6 +1004,11 @@ def main():
                     spd = max(0.75, min(1.22, spd))
                     cfg = max(1.3, min(2.8, a.cfg + (0.0 if ev['used_emo_ref'] else sp['cfg_add'])))
 
+                    voice_seed = 202501 + (int(hashlib.sha1(key.encode('utf-8')).hexdigest()[:6], 16) % 99991)
+                    torch.manual_seed(voice_seed)
+                    if torch.cuda.is_available():
+                        torch.cuda.manual_seed_all(voice_seed)
+
                     wav = tts.infer(
                         ref_audio=ev['ref_audio'],
                         ref_text=ev['ref_text'],
@@ -993,6 +1021,8 @@ def main():
                     # Apply subtle DSP vocal styling for special delivery tags
                     if st in ('inner', 'phone', 'dramatic') or (st in ('whisper', 'tired') and not ev['used_emo_ref']):
                         seg_y = _apply_vocal_dsp(seg_y, st, SR)
+                    seg_target = 0.082 if st in ('whisper', 'inner') else (0.138 if st in ('shout', 'angry') else 0.118)
+                    seg_y = _level_active_rms(seg_y, target_rms=seg_target)
                     segs.append(seg_y)
 
                 y = _stitch_with_crossfade(segs, SR, xfade_ms=14)
