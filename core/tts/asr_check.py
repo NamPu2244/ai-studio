@@ -1,4 +1,4 @@
-"""Whisper line-by-line check: python core/tts/asr_check.py lines.json voices_dir [--lang en|zh|ja|ko|auto] [--model base|small|…] [--threshold 0.92]
+"""Whisper line-by-line check: python core/tts/asr_check.py lines.json voices_dir [--lang en|th|zh|ja|ko|auto] [--model base|small|…] [--threshold 0.92]
 Compares each line's text with its transcription (0.6 s of silence is padded on both sides first; short lines are misheard without it) and
 writes per-word timestamps to voices_dir/words.json (for lip sync and line breaks).
 A line in lines.json may carry an "asr" field that overrides the expected text (proper names, onomatopoeia, a word Whisper always hears as another).
@@ -21,6 +21,8 @@ Exit codes: 0 all lines pass; 1 some lines differ; 2 the check could not run (mo
 import sys, json, re, os, argparse, difflib, unicodedata
 
 CJK = re.compile('[㐀-鿿豈-﫿぀-ヿ가-힯]')
+THAI = re.compile('[\u0E00-\u0E7F]')
+_TH_DIGITS = str.maketrans('๐๑๒๓๔๕๖๗๘๙', '0123456789')
 # kana for telling Japanese apart: hiragana and katakana letters, small and half-width katakana; not ・ ー ゠ or the iteration marks,
 # which Chinese text uses too (列夫・托尔斯泰)
 KANA = re.compile('[\u3041-\u3096\u30a1-\u30fa\u31f0-\u31ff\uff66-\uff9d]')
@@ -134,12 +136,45 @@ def zh_check(a, b, threshold):
     return r >= threshold, '' if r >= threshold else f'similarity {r:.3f} < {threshold}'
 
 
+_TH_NUM_UNITS = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน']
+_TH_NUM_WORDS = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า']
+
+def _int_to_th_word(n):
+    if n == 0: return 'ศูนย์'
+    if n >= 1_000_000:
+        return _int_to_th_word(n // 1_000_000) + 'ล้าน' + (_int_to_th_word(n % 1_000_000) if n % 1_000_000 else '')
+    s = str(n); L = len(s); out = []
+    for i, ch in enumerate(s):
+        d = int(ch); pos = L - 1 - i
+        if d == 0: continue
+        if pos == 0 and d == 1 and L > 1: out.append('เอ็ด')
+        elif pos == 1 and d == 2: out.append('ยี่สิบ')
+        elif pos == 1 and d == 1: out.append('สิบ')
+        else: out.append(_TH_NUM_WORDS[d] + _TH_NUM_UNITS[pos])
+    return ''.join(out)
+
+def norm_th(s):
+    """Normalize Thai text for similarity comparison: strip inline [tags] and pacing slashes, Thai/Arabic digits → Thai words."""
+    s = re.sub(r'\[[^\[\]]{1,40}\]', ' ', str(s or ''))
+    s = re.sub(r'/+', ' ', s)
+    s = unicodedata.normalize('NFKC', s).translate(_TH_DIGITS).lower()
+    s = re.sub(r'\d+', lambda m: _int_to_th_word(int(m.group(0))) if len(m.group(0)) <= 9 else m.group(0), s)
+    return ''.join(re.findall(r'[\u0E00-\u0E7Fa-z0-9]+', s))
+
+
+def th_check(want, got, threshold):
+    """Thai comparison: whitespace-free character similarity ≥ threshold (with number normalization)."""
+    a, b = norm_th(want), norm_th(got)
+    r = difflib.SequenceMatcher(None, a, b).ratio() if (a or b) else 1.0
+    return r >= threshold, '' if r >= threshold else f'similarity {r:.3f} < {threshold}'
+
+
 def detect_lang(texts):
-    """auto: CJK script decides, then kana mean Japanese and hangul Korean (Whisper is told the language, so Japanese must not be sent as zh).
-    Kana or hangul have to be a real part of the text, a tenth of its CJK characters or more: Japanese and Korean lines are mostly kana or
-    hangul, while a Chinese script may write a name with ・ or use a single の."""
+    """auto: Thai or CJK script decides, then kana mean Japanese and hangul Korean; otherwise en."""
     s = ''.join(texts)
+    thai = len(THAI.findall(s))
     cjk = len(CJK.findall(s)); latin = len(re.findall('[A-Za-z]', s))
+    if thai and thai >= 0.25 * (thai + cjk + latin): return 'th'
     if not (cjk and cjk >= 0.3 * (cjk + latin)): return 'en'
     kana, hangul = len(KANA.findall(s)), len(HANGUL.findall(s))
     if hangul >= 0.1 * cjk and hangul >= kana: return 'ko'
@@ -148,6 +183,8 @@ def detect_lang(texts):
 
 def compare(want, got, lang, threshold=0.92):
     """Returns (passed or not, why it failed: '' when it passed or the language is compared word by word)"""
+    if lang == 'th':
+        return th_check(want, got, threshold)
     if lang in CHAR_LANGS:
         # the script's punctuation says what 点 is (三点五 / 三点，五个人); Whisper often drops it, so its text is read both ways.
         # Bare numerals on the script's side are tried whole and digit by digit (二〇二六 / 2026; 三二一 / 3、2、1)
@@ -174,11 +211,12 @@ def load_model(name):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('lines'); ap.add_argument('voices_dir')
-    ap.add_argument('--lang', default='auto'); ap.add_argument('--model'); ap.add_argument('--threshold', type=float, default=0.92)
+    ap.add_argument('--lang', default='auto'); ap.add_argument('--model'); ap.add_argument('--threshold', type=float, default=None)
     a = ap.parse_args()
     lines = json.load(open(a.lines, encoding='utf-8'))
     want = {L['id']: L.get('asr', L['text']) for L in lines}
     lang = detect_lang(list(want.values())) if a.lang == 'auto' else a.lang
+    threshold = a.threshold if a.threshold is not None else (0.80 if lang == 'th' else 0.92)
     name = a.model or os.environ.get('WHISPER_MODEL') or ('base.en' if lang == 'en' else 'small')   # base mishears Japanese and Korean too
     if lang != 'en' and os.path.basename(name.rstrip('/')).endswith('.en'):
         print(f"asr_check.py: model '{name}' is English-only but the lines are '{lang}'. Use a multilingual model (e.g. --model base or --model small).", file=sys.stderr); sys.exit(2)
@@ -194,7 +232,7 @@ def main():
         tail = (len(y) + len(pad)) / 16000 - .5   # Whisper sometimes repeats the line inside the trailing pad: drop such no-speech segments
         segs = [s for s in segs if not (s.no_speech_prob > .5 and s.start > tail)]; got = ' '.join(s.text.strip() for s in segs)
         words[L['id']] = [(w.word.strip(), round(w.start - .6, 3), round(w.end - .6, 3)) for s in segs for w in s.words]
-        ok, why = compare(want[L['id']], got, lang, a.threshold); bad += not ok
+        ok, why = compare(want[L['id']], got, lang, threshold); bad += not ok
         print(('OK  ' if ok else 'DIFF'), L['id'], '|', want[L['id']], '→', got, f'   ({why})' if why else '')
     json.dump(words, open(os.path.join(a.voices_dir, 'words.json'), 'w', encoding='utf-8'), indent=0, ensure_ascii=False)
     print('mismatches:', bad, f'(lang={lang}, model={name})')

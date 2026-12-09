@@ -91,13 +91,13 @@ Our demo opens on a one-point tunnel rush into *flash cards* that spell the firs
 
 ## 9. Characters and image generation
 
-**An image generator is required.** The characters are drawn with the image tool the user provides: their Codex CLI through `core/image/gen_image.py` (`--check` first), or another image API or app, where they make the images from your prompts and save them under your file names. With neither, a film in this style cannot start: say so in the brief (core/README.md, "Image generation"); never draw stand-in characters in code.
+**An image generator is required.** The characters are drawn using Antigravity's built-in `image-generator` subagent (saving outputs into `art/`), or another image API or app where the user makes the images from your prompts and saves them under your file names. With neither, a film in this style cannot start: say so in the brief (core/README.md, "Image generation"); never draw stand-in characters in code.
 
 **Materials first.** Before generating anything, ask the user whether they have their own character designs, logos or product images; what they give comes first. If not, characters come from the image generator, and **before generating, tell the user how many images and of what** (for example: "one model sheet each for two characters, then six poses and three close-ups, eleven images").
 
 **Pipeline.**
 1. A model sheet per character: a half-body in the defining pose on flat chroma green (`#00FF00`).
-2. Every further image gets that sheet as a reference image (`--ref` in `gen_image.py`) (and the other character's sheet when both appear), with the prompt saying "the same character as the reference image". A new character uses an existing one only as a style reference ("a different person; the reference is for drawing style only").
+2. Every further image gets that sheet passed as a reference image into `image-generator` (and the other character's sheet when both appear), with the prompt saying "the same character as the reference image". A new character uses an existing one only as a style reference ("a different person; the reference is for drawing style only").
 3. Close-ups (eye, mouth, hands, letter) on their own; full-frame inserts may keep a plain background, everything that will be composited goes on chroma green.
 4. No text in any image ("no text, no letters, no logo, no watermark"); all type is set in code.
 

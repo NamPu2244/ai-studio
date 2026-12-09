@@ -66,7 +66,10 @@ if ! echo "$M" | grep -q 'Estimating duration from bitrate' && awk -v d="${DEC:-
   die "only ${DEC:-0} s of the ${CONT} s that '$A' claims could be decoded: the file is damaged or cut off"
 fi
 [ -z "$ERRS" ] || echo "mux.sh: note: ffmpeg complained about the header/ending of '$A' (typical of a WAV streamed with 'ffmpeg … -f wav -', whose length is a placeholder), but all ${DEC:-0} s decoded; continuing" >&2
-J=$(echo "$M" | sed -n '/{/,/}/p')
+extract_json() {
+  awk '/^\{/{b=$0;f=1;next} f{b=b"\n"$0} /^\}/{if(f){last=b;f=0}} END{print last}'
+}
+J=$(echo "$M" | extract_json)
 g() { echo "$J" | grep "\"$1\"" | sed 's/.*: "\(.*\)".*/\1/'; }
 NORM=1
 for k in input_i input_tp input_lra input_thresh target_offset; do
@@ -79,7 +82,7 @@ if [ "$NORM" = 1 ] && awk -v i="$(g input_i)" 'BEGIN { exit !(i + 0 > 0) }'; the
   PG=$(awk -v i="$(g input_i)" 'BEGIN { printf "%.2f", i + 14 }'); PRE="volume=-${PG}dB,"
   echo "mux.sh: warning: the mix measures $(g input_i) LUFS, louder than the 0 LUFS loudnorm accepts (it is almost certainly clipping); turning it down $PG dB before normalising. Lower the mix and mux again" >&2
   M=$(ffmpeg -hide_banner -nostats -i "$A" -af "${PRE}loudnorm=I=-14:TP=-1.2:LRA=11:print_format=json" -f null - 2>&1) || die "ffmpeg cannot measure the turned-down audio '$A': $(echo "$M" | tail -2)"
-  J=$(echo "$M" | sed -n '/{/,/}/p')
+  J=$(echo "$M" | extract_json)
   for k in input_i input_tp input_lra input_thresh target_offset; do
     case "$(g $k)" in ''|*inf*|*nan*) die "could not measure '$A' even turned down $PG dB";; esac
   done
@@ -94,17 +97,20 @@ fi
 # true-peak guard: the limiter ceiling in dBFS → its filter, run at 192 kHz so it sees the peaks between samples;
 # latency=1 takes back the limiter's 10 ms look-ahead, so the sound stays on the frames it was cut to
 CEIL=-1.6
-lim() { [ "$NORM" = 1 ] || return 0; echo ",aresample=192000,alimiter=limit=$(awk -v d="$1" 'BEGIN { printf "%.4f", 10 ^ (d / 20) }'):attack=10:release=200:level=disabled:latency=1"; }
+lim() { [ "$NORM" = 1 ] || return 0; echo ",aresample=192000,alimiter=limit=$(awk -v d="$1" 'BEGIN { v = 10 ^ (d / 20); if (v < 0.0625) v = 0.0625; if (v > 1.0) v = 1.0; printf "%.4f", v }'):attack=10:release=200:level=disabled:latency=1"; }
 
 # pad with silence if the audio is shorter than the picture
 dur() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1" 2>/dev/null | head -1; }
 VD=$(dur "$V"); AD=$(dur "$A"); PAD=""
+if ! awk -v a="$AD" 'BEGIN { exit !(a + 0 > 0) }'; then AD="$DEC"; fi
 if awk -v a="$AD" -v v="$VD" 'BEGIN { exit !(a + 0 > 0 && v + 0 > 0 && a + 0 < v - 0.02) }'; then
   PAD=",apad=whole_dur=$VD"
   echo "mux.sh: note: the audio ($AD s) is shorter than the video ($VD s); padding it with silence" >&2
 fi
 
-if [ "$GR" = "0" ]; then VF="fps=$FPS"; else VF="fps=$FPS,noise=c0s=$GR:allf=t"; fi
+GR_ZERO=0
+if awk -v g="$GR" 'BEGIN { exit !(g + 0 == 0) }'; then GR_ZERO=1; fi
+if [ "$GR_ZERO" = "1" ]; then VF="fps=$FPS"; else VF="fps=$FPS,noise=c0s=$GR:allf=t"; fi
 if [ "${LEMO_COLOR:-}" = "bt709" ]; then
   VF="$VF,scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
   CARGS="-color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709"
@@ -117,10 +123,18 @@ TMP="$O.$$.part.$EXT"
 trap 'rm -f "$TMP"' EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM
 # shellcheck disable=SC2086  (CARGS must split on spaces into several arguments; empty by default)
-ffmpeg -y -loglevel error -i "$V" -i "$A" \
-  -filter_complex "[0:v]$VF[v];[1:a]$LN$(lim $CEIL),aresample=48000$PAD[a]" \
-  -map "[v]" -map "[a]" -c:v libx264 -preset slow -crf 19 -r "$FPS" $CARGS -c:a aac -b:a 256k -movflags +faststart -shortest "$TMP" \
-  || die "ffmpeg failed while writing '$O' (its message is above)"
+PRESET="${LEMO_PRESET:-slow}"
+if [ "$GR_ZERO" = "1" ] && [ "${LEMO_FAST_COPY:-0}" = "1" ]; then
+  ffmpeg -y -loglevel error -i "$V" -i "$A" \
+    -filter_complex "[1:a]$LN$(lim $CEIL),aresample=48000$PAD[a]" \
+    -map 0:v:0 -map "[a]" -c:v copy -c:a aac -b:a 256k -movflags +faststart -shortest "$TMP" \
+    || die "ffmpeg failed while writing '$O' (its message is above)"
+else
+  ffmpeg -y -loglevel error -i "$V" -i "$A" \
+    -filter_complex "[0:v]$VF[v];[1:a]$LN$(lim $CEIL),aresample=48000$PAD[a]" \
+    -map "[v]" -map "[a]" -c:v libx264 -preset "$PRESET" -crf 19 -r "$FPS" $CARGS -c:a aac -b:a 256k -movflags +faststart -shortest "$TMP" \
+    || die "ffmpeg failed while writing '$O' (its message is above)"
+fi
 [ -s "$TMP" ] || die "no output was written to '$O'"
 mv -f "$TMP" "$O" || die "could not move the finished film to '$O'"
 echo "$O"

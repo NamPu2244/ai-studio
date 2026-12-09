@@ -1,4 +1,0 @@
-interface:
-  display_name: "Lemo-Opuscar"
-  short_description: "Plan and render films in Lemo-Opuscar styles"
-  default_prompt: "Use $lemo-opuscar to help me pick a film style and plan a short video."

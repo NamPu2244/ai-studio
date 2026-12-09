@@ -50,8 +50,9 @@ All four page tools take `--size WxH` (default `1920x1080`, even numbers) and `-
 | Command | What it does |
 |---|---|
 | `.venv/bin/python core/tts/tts.py lines.json out_dir` | Kokoro, offline. `lines.json` = `[{id, text, voice?, speed?, lang?}]` (defaults `af_bella`, `0.92`, `en-us`; Chinese: `"lang": "cmn"`, a `zf_*`/`zm_*` voice). Writes `<id>.wav` (24 kHz, trimmed) and `dur.json`. Needs a library path under 160 bytes (espeak-ng); it checks |
+| `.venv/bin/python core/tts/tts_th.py lines.json out_dir [--voice th-TH-PremwadeeNeural] [--rate +0%] [--pitch +0Hz]` | edge-tts (Microsoft), online; Thai default (`th-TH-PremwadeeNeural`, `th-TH-NiwatNeural`) and any edge-tts language; same outputs as `tts.py`. Per line: `voice`, `rate`, `pitch`, `say`. Caches in `out_dir/.cache/` |
 | `.venv/bin/python core/tts/tts_zh.py lines.json out_dir [--voice zh-CN-XiaoxiaoNeural] [--rate +0%] [--pitch +0Hz]` | edge-tts (Microsoft), online; same outputs as `tts.py`. Per line: `voice`, `rate`, `pitch`, `say` (what is spoken when it differs from `text`). Caches in `out_dir/.cache/`. Voices: `.venv/bin/python -m edge_tts --list-voices` |
-| `.venv/bin/python core/tts/asr_check.py lines.json voices_dir [--lang en\|zh\|ja\|ko\|auto] [--threshold 0.92] [--model base]` | speech-to-text check of every `<id>.wav`; writes `words.json` (word timestamps). English must match word for word (0–999 count the same as their words); Chinese, Japanese, Korean compare by character similarity ≥ `--threshold`, each number by its value (十九 = 19, 一万九千 = 1.9万, 三点五 = 3.5, 百分之三十 = 30%); a number heard as a different number fails the line. An `asr` field in a line overrides the expected text (names, and in English decimals and times: write it as Whisper does) |
+| `.venv/bin/python core/tts/asr_check.py lines.json voices_dir [--lang en\|th\|zh\|ja\|ko\|auto] [--threshold 0.92] [--model base]` | speech-to-text check of every `<id>.wav`; writes `words.json` (word timestamps). Auto-detects Thai (`th`), Chinese (`zh`), Japanese (`ja`), Korean (`ko`), or English (`en`). English matches word for word; Thai and CJK compare by character/grapheme similarity ≥ `--threshold` (with CJK numeral equivalence). An `asr` field overrides expected text |
 | `core/audio/sfx.py` | procedural foley and mix helpers: filters, envelopes, `click`, `whoosh`, `thump`, `ding`…, `compress`, `limit`, `add(buf, sound, at, gain, pan)` |
 | `core/audio/sampler.py`, `core/audio/pluck.py` | sampled instruments and plucked-string modelling ([`audio/INSTRUMENTS.md`](audio/INSTRUMENTS.md)). The sample libraries a score needs are downloaded when it is rendered, all missing ones at once (`LEMO_FETCH=0`: only name the `fetch.sh instruments <lib>` commands). `.venv/bin/python core/audio/sampler.py --need <mix.py | names>` fetches them up front, before a long render (it also runs from a plain `python3`). `credits(names)` writes the CREDITS lines |
 
@@ -69,16 +70,10 @@ All four page tools take `--size WxH` (default `1920x1080`, even numbers) and `-
 
 The styles marked ✦ in the style list (`"needs": ["image-generation"]` in their `style.json`) draw their characters, props or panels with an image generator. Each style specifies which shots need images and how to prepare and name them.
 
-| Command | What it does |
-|---|---|
-| `python3 core/image/gen_image.py --check` | is the Codex CLI installed and signed in? Exit 0 if so, 4 if not, with a different message for "not installed" and "not signed in". The first real image confirms that the account can generate images |
-| `python3 core/image/gen_image.py "<prompt>" --aspect 16:9 --out "<project>/gen" --name <base> [--ref <image> …] [--edit]` | one image through `codex exec` (read-only sandbox, its built-in `image_gen`) → `<project>/gen/<base>_<date-time>.png`, path printed. `--ref` attaches a reference sheet (repeatable); `--edit` changes the first `--ref` and keeps the rest of it. A wrong aspect is retried, then kept as `…_wrongaspect.png`. Exit 2 no image, 3 wrong aspect, 4 setup (no Codex, a missing reference, a bad argument) |
-
-- **Image tool in the Codex session.** Generate with the style's prompt, references, and aspect ratio, then save the returned image under the name expected by the film source.
-- **Codex CLI**: installed, and signed in (`codex login`) to an account that can generate images. A failed generation prints Codex's own error (no credits, no access).
+- **Antigravity built-in `image-generator` subagent (default).** Invoke `image-generator` with the style's prompt, reference sheet paths, and required aspect ratio, then copy/save the generated image under the file name expected by the film project.
 - **Another image tool** (an image API or app, or the user's own drawings): the style's `STYLE.md` gives the prompts, sizes and file names; the user makes the images there and saves them under those names.
-- If no image tool is available, offer styles that fit the topic and draw their assets in code.
-- Prompts and reference images go to the image service the user chose. Before generating, tell the user how many images and of what.
+- If the user declines generated imagery for a ✦ style, offer styles that fit the topic and draw their assets in code.
+- Before generating, tell the user how many images and of what.
 
 ## Environment variables
 

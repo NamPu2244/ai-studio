@@ -17,9 +17,9 @@
 </div>
 
 > [!IMPORTANT]
-> **This release was audited and improved with Claude Fable 5.2.**
+> **Configured for Antigravity.**
 >
-> This checkout includes a [project skill for Codex](docs/codex.md). The upstream Claude Code plugin supports Claude Fable, Opus and Sonnet with high effort.
+> This standalone checkout uses **Antigravity** as its sole coding agent (`.agents/skills/lemo-opuscar/` + `AGENTS.md`), includes built-in Thai/English/Chinese voiceover support, and ships a simplified local [Lemo Studio](docs/studio.md). See [the Antigravity guide](docs/antigravity.md).
 
 ## 🆕 New
 
@@ -43,54 +43,27 @@ Name the style in English or Chinese, or by its folder; the [style index](styles
 
 > Make a 40-second **LiDAR Survey** film about the old quarry in the hills behind our town, from public laser-scan data.
 
-### Install
+### Install & Run (Antigravity)
 
-**Codex.** Open the cloned repository as a local project or run `codex` from its root. The project skill is available as `$lemo-opuscar`. See the [Codex guide](docs/codex.md) for setup, rendering and saved styles.
+**Direct chat (simplest).** Open this repository in Antigravity (`agy`) and ask in natural language (Thai or English). Antigravity discovers `.agents/skills/lemo-opuscar/` and `AGENTS.md` automatically. See [the Antigravity guide](docs/antigravity.md) for local setup, voiceover, fonts, and saved styles.
 
-Run `npm run studio` for the local [Lemo Studio](docs/studio.md) interface for briefs, shots, assets and rendering.
+**Local web interface.** Run `npm run studio` for the simplified [Lemo Studio](docs/studio.md) interface (brief, styles, shots, built-in TTS, and Antigravity render queue).
 
-**Claude Code plugin.** In your terminal:
-
-```sh
-claude plugin marketplace add lemomo-ai/lemo-opuscar
-claude plugin install lemo-opuscar@lemolab
-```
-
-Then use it from any folder. On first use it downloads the guides, tools and style prompts to `~/lemo-opuscar`, shared by all your films; each film's project, from source to finished video, goes in the folder you started from. Other agents can copy [`plugin/skills/lemo-opuscar/`](plugin/skills/lemo-opuscar/) into their skills folder.
-
-**Or clone the repo.** Films go into `films/<name>/` inside it.
+**Install dependencies (from repo root):**
 
 ```sh
-git clone https://github.com/lemomo-ai/lemo-opuscar.git
-cd lemo-opuscar
-claude
+export LEMO_OPUSCAR_HOME="$PWD"
+LEMO_LOCAL_DEPS=1 sh plugin/skills/lemo-opuscar/scripts/setup.sh deps voice music
+sh tools/fetch.sh hdri
 ```
 
-### Update or uninstall
+### Update dependencies
 
-Update, then restart Claude Code (the library in `~/lemo-opuscar` updates itself on the next film):
-
-```sh
-claude plugin marketplace update lemolab && claude plugin update lemo-opuscar@lemolab
-```
-
-To have it update by itself: in Claude Code, type `/plugin`, open **Marketplaces**, pick **lemolab** and choose **Enable auto-update** (third-party marketplaces such as lemolab don't update automatically until you turn this on).
-
-From a clone: `git pull`, then run `sh plugin/skills/lemo-opuscar/scripts/setup.sh deps` once (it updates only the core packages that changed; if you installed the voice or music packages, run `… deps voice music` instead).
-
-After an update, ask for a film as usual; to make a style your own, see [below](#make-a-style-your-own).
-
-Uninstall, then delete `~/lemo-opuscar`:
-
-```sh
-claude plugin uninstall lemo-opuscar@lemolab
-```
-
-Your own styles in `~/lemo-my-styles/` stay through updates and uninstalls; delete that folder yourself if you don't want them. If a step stays stuck, [open an issue](https://github.com/lemomo-ai/lemo-opuscar/issues).
+From this checkout, run `LEMO_LOCAL_DEPS=1 sh plugin/skills/lemo-opuscar/scripts/setup.sh deps voice music` to update packages whenever `package.json` or `requirements*.txt` changes. Your own styles in `my-styles/` and `~/lemo-my-styles/` are never touched.
 
 ### What happens next
 
-To explore the options, invoke `$lemo-opuscar` in Codex or `/lemo-opuscar:lemo-opuscar` in Claude Code. It asks which language to use, then what you'd like to do: a film in a library style, [make a style your own](#make-a-style-your-own), or a film in a style you've saved.
+To explore the options, simply open this repository in Antigravity and ask to make a film or browse styles. Antigravity asks which language to use, then what you'd like to do: a film in a library style, [make a style your own](#make-a-style-your-own), or a film in a style you've saved.
 
 It asks you once, up front: anything it can't decide about your topic; whether you have your own **voice, music or other material**; whether you want to see a **storyboard** first (say yes and it stops once to show you the key shots in the real style; otherwise it goes straight to the finished film).
 
@@ -108,7 +81,7 @@ Every film is directed, drawn, scored and mixed by the agent writing code: 🎨 
 
 - A film takes an agent about 30–60 minutes and a fair amount of tokens.
 - You need Node 20+, ffmpeg 7+ and Python 3.11+ (or [uv](https://docs.astral.sh/uv/)); the agent installs the rest. Ubuntu 24.04 ships ffmpeg 6.1, which is too old: use a [static build](https://johnvansickle.com/ffmpeg/).
-- Three styles draw their characters with an image generator you bring (Manga Panels, Text Flash Cuts, Comic History Cartoon; marked ✦ in [the style list](styles/README.md)): the [Codex CLI](https://github.com/openai/codex) signed in to an account that can generate images, or another image tool you have. Without one, those three can't start; every other style works without it.
+- Three styles draw their characters with an image generator (Manga Panels, Text Flash Cuts, Comic History Cartoon; marked ✦ in [the style list](styles/README.md)): Antigravity's built-in `image-generator` subagent, or another image tool you bring. Every other style works purely in code.
 - Default output 1920×1080 at 24 fps (some styles set their own frame rate, such as 30 fps); other sizes on request.
 
 ## Make a style your own

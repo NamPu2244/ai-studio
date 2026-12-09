@@ -1,0 +1,5 @@
+# Credits & Licenses
+
+- Three.js (MIT License) — loaded from Lemo-Opuscar library `/node_modules/three/`
+- Lemo-Opuscar core post-processing & kinetic caption utilities (MIT License) — adapted from Lemo-Opuscar `core/three/post.js`, `styles/hd-2d/demo/post_ts.js`, and `core/lib.js`
+- All procedural painted clay/wood textures, 3D diorama kits, and 2.5D Chibi character standees are original code generated for this personal style.

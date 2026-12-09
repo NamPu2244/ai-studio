@@ -178,4 +178,4 @@ Users may name a style in English, in Chinese, by a name it had before (Formerly
 | 3D Map Explainer | 立体地图解说 | [`map-explainer`](map-explainer/STYLE.md) | *Strait of Hormuz* |  |
 | Blob Simulation | 小人模拟实验 | [`pip-simulation`](pip-simulation/STYLE.md) | *Is Faster Better?* |  |
 
-✦ draws with an image generator: the user's Codex CLI, or another image tool they have. Without one the film cannot start (core/README.md, "Image generation"). Say so when you suggest the style.
+✦ draws with an image generator: Antigravity's built-in `image-generator` subagent, or another image tool the user brings (core/README.md, "Image generation"). Say so when you suggest the style.

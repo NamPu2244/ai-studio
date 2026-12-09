@@ -5,10 +5,11 @@
 // The same demo can render several versions in parallel, but each version needs its own --out: two renders writing the same --out fail with an error instead of silently overwriting each other.
 // <out>.lock holds the owner's pid; if the owner is gone, or the lock file hasn't been refreshed for over 12 hours (the pid was reused by another process), it counts as stale and a new render takes over.
 import fs from 'fs'; import path from 'path'; import { spawn, execFileSync } from 'child_process';
-import { openDemo, closeServer, requireDemo, takeSize, GL_LOST_HELP, glLost } from './page.mjs';
+import { openDemo, closeServer, closeAllBrowsers, requireDemo, takeSize, GL_LOST_HELP, glLost } from './page.mjs';
 const args = process.argv.slice(2), { w: W, h: H } = takeSize(args), opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const dir = args[0]; requireDemo(dir);
 const FPS = +opt('--fps', 24), WK = +opt('--workers', 3), Q = opt('--q', '');
+const PRESET_DUR = Number(opt('--dur', '0'));
 if (!(FPS > 0) || !Number.isInteger(WK) || WK < 1) { console.error('bad --fps / --workers: fps must be > 0, workers an integer ≥ 1'); process.exit(2); }
 const out = path.resolve(opt('--out', path.join(dir, 'out', 'video.mp4')));
 const outDir = path.dirname(out), base = path.basename(out, path.extname(out));
@@ -21,12 +22,15 @@ const alive = pid => {
 };
 const lock = out + '.lock', LOCK_MAX_AGE = 12 * 3600 * 1000;
 try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); } catch {
-  const other = Number(fs.readFileSync(lock, 'utf8')), age = Date.now() - fs.statSync(lock).mtimeMs;
+  let other = NaN, age = Infinity;
+  try { other = Number(fs.readFileSync(lock, 'utf8')); age = Date.now() - fs.statSync(lock).mtimeMs; } catch {}
   if (Number.isInteger(other) && other > 0 && alive(other) && age < LOCK_MAX_AGE) {
     console.error(`another render (pid ${other}) is already writing ${out}. Give this one its own --out.\n` +
       `If no render is running (a crashed one can leave its lock behind), delete ${lock} and run this again.`); process.exit(2);
   }
-  fs.writeFileSync(lock, String(process.pid));   // the previous render crashed (or its pid is now used by another process, or the lock is too old): take over
+  const tmpLock = lock + '.' + process.pid;
+  try { fs.writeFileSync(tmpLock, String(process.pid)); fs.renameSync(tmpLock, lock); }
+  catch { fs.writeFileSync(lock, String(process.pid)); }
 }
 setInterval(() => { try { const n = new Date(); fs.utimesSync(lock, n, n); } catch {} }, 10 * 60 * 1000).unref();   // long renders refresh it periodically so they aren't taken for stale
 // clear out segment directories left by crashes (whose pid is gone)
@@ -42,22 +46,44 @@ const cleanup = () => {
   try { fs.unlinkSync(lock); } catch {}
 };
 process.on('exit', cleanup);
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(128 + (sig === 'SIGINT' ? 2 : 15)); });
-const fail = msg => { console.error(msg); cleanup(); process.exit(1); };
+let exiting = false;
+const shutdownAndExit = async code => {
+  if (exiting) return;
+  exiting = true;
+  await closeAllBrowsers().catch(() => {});
+  closeServer();
+  cleanup();
+  process.exit(code);
+};
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { shutdownAndExit(128 + (sig === 'SIGINT' ? 2 : 15)); });
+const fail = async msg => { console.error(msg); await shutdownAndExit(1); };
 
 const release = process.env.RENDER_SLOTS ? await (await import('./slot.mjs')).acquire() : () => {};   // with RENDER_SLOT_HELD=1 (an outer process already holds a slot), pass straight through
 segDir = fs.mkdtempSync(path.join(outDir, `.${base}_segs-`)); fs.writeFileSync(path.join(segDir, 'pid'), String(process.pid));
-const probe = await openDemo(dir, { w: W, h: H, q: Q }); const DUR = await probe.page.evaluate(() => window.DUR); await probe.browser.close();
-if (!(DUR > 0)) fail(`window.DUR must be a positive number of seconds (got ${DUR})`);
-const TOTAL = Math.round(DUR * FPS), per = Math.ceil(TOTAL / WK), t0 = Date.now();
+let DUR = Number.isFinite(PRESET_DUR) && PRESET_DUR > 0 ? PRESET_DUR : 0;
+if (!(DUR > 0)) {
+  const probe = await openDemo(dir, { w: W, h: H, q: Q });
+  DUR = await probe.page.evaluate(() => window.DUR);
+  await probe.browser.close();
+}
+if (!(DUR > 0)) await fail(`window.DUR must be a positive number of seconds (got ${DUR})`);
+const TOTAL = Math.round(DUR * FPS);
+if (TOTAL < 1) await fail(`window.DUR * fps produced 0 frames (DUR=${DUR}, FPS=${FPS})`);
+const per = Math.ceil(TOTAL / WK), t0 = Date.now();
 let abort = null;   // a worker found the WebGL context lost: every worker stops feeding and lets its ffmpeg finish (on Windows a killed
                     // ffmpeg keeps its segment busy for a while), then the render fails with nothing left behind
 try { await Promise.all([...Array(WK)].map(async (_, w) => {
   const a = w * per, b = Math.min(TOTAL, a + per); if (a >= b) return;
   const { browser, page } = await openDemo(dir, { w: W, h: H, q: Q });
   // cwd set to the segment directory with relative filenames: that way ffmpeg won't read characters such as # ? in the path as protocol syntax
+  const crf = process.env.LEMO_CRF || '14';
+  const preset = process.env.LEMO_VIDEO_PRESET || 'medium';
+  const colorArgs = process.env.LEMO_COLOR === 'bt709'
+    ? ['-vf', 'scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709',
+       '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709']
+    : ['-pix_fmt', 'yuv420p'];
   const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '14', '-pix_fmt', 'yuv420p', `seg_${w}.mp4`], { cwd: segDir, stdio: ['pipe', 'inherit', 'inherit'] });
+    '-c:v', 'libx264', '-preset', preset, '-crf', crf, '-video_track_timescale', '90000', ...colorArgs, `seg_${w}.mp4`], { cwd: segDir, stdio: ['pipe', 'inherit', 'inherit'] });
   procs.add(ff); ff.on('close', () => procs.delete(ff));
   let dead = null;   // ffmpeg exited early (missing encoder, disk full…): its own error is already on stderr; here we just note it and stop feeding frames
   let done; const closed = new Promise(r => { done = r; }); ff.on('close', code => done(code));
@@ -65,7 +91,7 @@ try { await Promise.all([...Array(WK)].map(async (_, w) => {
   ff.stdin.on('error', () => { dead ??= 'ffmpeg closed its input early'; });
   for (let f = a; f < b && !dead && !abort; f++) {
     await page.evaluate(t => window.render(t), f / FPS);
-    const buf = await page.screenshot({ type: 'jpeg', quality: 95 });
+    const buf = await page.screenshot({ type: 'jpeg', quality: 95, timeout: 120000 });
     if (dead) break;
     if (!ff.stdin.write(buf)) await Promise.race([new Promise(r => ff.stdin.once('drain', r)), closed]);
     if ((f - a) % 60 === 0) console.log(`w${w} ${f - a}/${b - a}  ${((Date.now() - t0) / 1000).toFixed(0)}s`);
@@ -74,14 +100,15 @@ try { await Promise.all([...Array(WK)].map(async (_, w) => {
   }
   ff.stdin.end(); const code = await closed; await browser.close();
   if (abort) return;
-  if (dead || code !== 0) fail(`ffmpeg failed for worker ${w}: ${dead || 'exit code ' + code} (ffmpeg's own message, if any, is above)`);
-})); } catch (e) { fail(`render stopped: ${String(e.message || e).split('\n')[0]}`); }   // e.g. the page's render(t) threw
-if (abort) fail(abort);
+  if (dead || code !== 0) await fail(`ffmpeg failed for worker ${w}: ${dead || 'exit code ' + code} (ffmpeg's own message, if any, is above)`);
+})); } catch (e) { await fail(`render stopped: ${String(e.message || e).split('\n')[0]}`); }   // e.g. the page's render(t) threw
+if (abort) await fail(abort);
 const list = path.join(segDir, 'segs.txt');
 fs.writeFileSync(list, [...Array(WK)].map((_, w) => `file 'seg_${w}.mp4'`).filter((_, w) => w * per < TOTAL).join('\n'));
 try { execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', 'segs.txt', '-c', 'copy', 'merged.mp4'], { cwd: segDir, stdio: ['ignore', 'inherit', 'inherit'] }); }
-catch { fail('ffmpeg could not join the segments (its message is above)'); }
+catch { await fail('ffmpeg could not join the segments (its message is above)'); }
 fs.renameSync(path.join(segDir, 'merged.mp4'), out);   // any characters in the final filename are fine: it doesn't go through ffmpeg
 cleanup(); release();
 console.log('done', out, TOTAL, 'frames', ((Date.now() - t0) / 1000).toFixed(0) + 's');
 closeServer();
+process.exit(0);

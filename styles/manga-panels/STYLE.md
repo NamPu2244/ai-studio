@@ -98,7 +98,7 @@ Our demo opens on a *chapter title page*, spends *panel split = burst* as its si
 
 ## 9. Characters, props and image generation
 
-**An image generator is required.** Characters, products and every panel drawing are generated for the user's own topic, following the pipeline below, with the image tool the user provides: their Codex CLI through `core/image/gen_image.py` (`--check` first), or another image API or app, where they make the images from your prompts and save them under your file names. With neither, a film in this style cannot start: say so in the brief (core/README.md, "Image generation"); never draw stand-in characters in code.
+**An image generator is required.** Characters, products and every panel drawing are generated for the user's own topic, following the pipeline below, using Antigravity's built-in `image-generator` subagent (saving returned images into the film's `art/` folder), or another image API or app where the user makes the images from your prompts and saves them under your file names. With neither, a film in this style cannot start: say so in the brief (core/README.md, "Image generation"); never draw stand-in characters in code.
 
 **Images belong to each film.** The demo's images (its character, its camera, its city) are there only to show the technique: never reuse them, recolour them or edit them into a user's film.
 
@@ -106,11 +106,11 @@ Our demo opens on a *chapter title page*, spends *panel split = burst* as its si
 
 **Pipeline.**
 1. Two references first: **the character** (half-body, the defining pose, holding the prop) and **the prop alone** (the hero view used on the end card). The prop reference locks its design for every later image.
-2. Every further image gets the character reference as a reference image (`--ref` in `gen_image.py`), a full-body image too when legs or shoes matter, and the prop reference whenever the prop is in the picture. Describe the same features in every prompt (hair, jacket, the prop's parts).
+2. Every further image gets the character reference path passed into the `image-generator` prompt, a full-body image too when legs or shoes matter, and the prop reference whenever the prop is in the picture. Describe the same features in every prompt (hair, jacket, the prop's parts).
 3. Figures and props go on **flat pure green (`#00FF00`)** for keying (not white: white cannot be separated from paper and highlights). Full-frame panel art (backgrounds, close-ups, over-the-shoulder, crowds) fills the frame edge to edge.
 4. The spot-colour subject is painted **FLAT PURE RED (`#FF0000`)**; midtones are flat light-grey areas, screened later by `tools/prep.py`.
 5. **No lettering in images**: every prompt ends with the style suffix below; all lettering is set in code.
-6. **Changing a prop later** without redrawing the characters: generate the new prop reference first, then edit each image with the old image as the first reference and the new prop reference as the second, in edit mode ("replace only the {prop}; keep everything else exactly as it is"; `core/image/gen_image.py --edit`). Re-measure every anchor that sits on the prop (a logo spot, a seam, a handle) and every crop, since an edit can move things by a few per cent.
+6. **Changing a prop later** without redrawing the characters: generate the new prop reference first, then edit each image via Antigravity's `image-generator` subagent with the old image and new prop reference ("replace only the {prop}; keep everything else exactly as it is"). Re-measure every anchor that sits on the prop (a logo spot, a seam, a handle) and every crop, since an edit can move things by a few per cent.
 7. Prefer new poses and new framings over reusing one drawing at a new size: a 45 s film needs 12–16 different drawings.
 
 **A product that reads as real.** A fictional product earns its place on a launch page when it borrows the design language its category is known for, so the viewer recognises the type at a glance: name in the prompt the silhouette and the few parts every model of that type has (for headphones, the band, the cups and the hinge; for a sneaker, the sole line, the lacing and the heel tab; for a kettle, the spout, the handle and the base). Never a real brand's model, logo, badge, name or numbers: every product prompt says "an original design, not any real brand or model; no logo, no badge, no letters or numbers anywhere". The spot colour goes on one material of the prop (a headphone shell, a sneaker's upper, a kettle's body), the rest stays ink and paper.

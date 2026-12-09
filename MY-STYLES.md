@@ -8,7 +8,7 @@ Talk to the user in their language. Write the files in English, like the library
 
 ## Where it lives
 
-Until the user confirms it (§6), a style is a draft in the demo film's project folder. The default personal style directory is **`my-styles/`** in a Codex checkout and **`~/lemo-my-styles/`** in the upstream workflow. Its `README.md` lists saved styles with their English and Chinese names, slug, base and a short description. When the user chooses another location, add its full path to the index row. In Codex, search the checkout's index first and then the home index for styles saved earlier.
+Until the user confirms it (§6), a style is a draft in the demo film's project folder. The default personal style directory is **`my-styles/`** in this checkout and **`~/lemo-my-styles/`** in the upstream workflow. Its `README.md` lists saved styles with their English and Chinese names, slug, base and a short description. When the user chooses another location, add its full path to the index row. Search the checkout's `my-styles/README.md` first and then `~/lemo-my-styles/README.md` for styles saved earlier.
 
 Each style has its own `<slug>/` folder in the personal style directory, shaped like a library style (`MAINTAINING.md` **Add a style**, without the gallery and the release):
 

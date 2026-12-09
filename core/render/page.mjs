@@ -10,7 +10,13 @@ import { chromium } from 'playwright-core';
 export { GL_LOST_HELP, glLost };
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let srv = null;
-export async function server() { if (!srv) srv = await serve(ROOT); return srv; }
+let srvPromise = null;
+export async function server() {
+  if (!srvPromise) {
+    srvPromise = serve(ROOT).then(s => { srv = s; return s; });
+  }
+  return srvPromise;
+}
 // every entry script calls this before creating any output directory
 export function requireDemo(dir) {
   if (!dir || dir.startsWith('--')) { console.error('usage: <demo> is the folder that holds index.html (see core/README.md)'); process.exit(2); }
@@ -44,7 +50,7 @@ export async function openDemo(dir, { w = 1920, h = 1080, q = '', warnings = fal
   try { browser = await chromium.launch({ executablePath: EXE, args: ARGS }); }
   catch (e) {   // playwright's own advice (npx playwright install) fetches the browser of another playwright version
     if (process.platform === 'darwin' && /MachPortRendezvousServer.*Permission denied/.test(e.message)) {
-      console.error('The macOS shell sandbox blocked Chromium from starting. In Codex, use the approval prompt to run this render command.');
+      console.error('The macOS shell sandbox blocked Chromium from starting. In Antigravity, re-run this render command outside the sandbox (BypassSandbox: true) or run it directly in your terminal.');
       return quit();
     }
     if (!EXE && /Executable doesn't exist|playwright install/i.test(String(e.message))) {
@@ -67,6 +73,9 @@ export async function openDemo(dir, { w = 1920, h = 1080, q = '', warnings = fal
     await page.routeWebSocket('**/*', socket => socket.close());
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
+      if (url.protocol === 'data:' || url.protocol === 'blob:') {
+        return route.continue();
+      }
       let pathname;
       try { pathname = path.posix.normalize(decodeURIComponent(url.pathname)); }
       catch { return route.abort('blockedbyclient'); }
@@ -106,8 +115,16 @@ export async function openDemo(dir, { w = 1920, h = 1080, q = '', warnings = fal
         `(its CREDITS names each face); in your own page, put the file there or correct the @font-face url`);
     } else note(`[page] optional file missing: ${u} (${r.status()}, requested by ${type === 'fetch' || type === 'xhr' ? 'fetch/xhr' : type}; fine if the page has a fallback)`);
   });
-  page.on('requestfailed', r => { if (!/favicon/.test(r.url()) && r.failure()?.errorText !== 'net::ERR_ABORTED') note(`[page] request failed ${r.url()} (${r.failure()?.errorText})`); });
-  try { await page.goto(location); }
+  page.on('requestfailed', r => {
+    const errText = r.failure()?.errorText || '';
+    if (/favicon/.test(r.url()) || errText === 'net::ERR_ABORTED') return;
+    note(`[page] request failed ${r.url()} (${errText})`);
+    if (FATAL.has(r.resourceType()) && !quitting) {
+      console.error(`fatal resource failed: ${r.url()} (${errText})`);
+      quit();
+    }
+  });
+  try { await page.goto(location, { waitUntil: 'domcontentloaded', timeout: 60000 }); }
   catch (e) { if (quitting) await quit(); console.error(`the page didn't load: ${e.message.split('\n')[0]}`); await quit(); }
   const hint = setTimeout(() => {
     console.error(`still waiting for window.READY after 20 s. The page has to set window.READY = true once fonts and images are loaded.\n` +
@@ -118,12 +135,25 @@ export async function openDemo(dir, { w = 1920, h = 1080, q = '', warnings = fal
   try { await page.waitForFunction(() => window.READY === true, null, { timeout: 180000 }); }
   catch (e) { if (quitting) await quit(); console.error(`window.READY never became true (waited ${((Date.now() - t0) / 1000).toFixed(0)} s, limit 180 s): ${e.message.split('\n')[0]}`); await quit(); }
   finally { clearTimeout(hint); }
+  // Ensure all @font-face Thai/Latin webfonts are loaded before capturing frames or running readcheck
+  await page.evaluate(() => Promise.race([document.fonts?.ready, new Promise(r => setTimeout(r, 10000))])).catch(() => {});
   const lost = gl && await glLost(page);   // a blank film is worse than a failed render
   if (lost) {
     console.error(`the WebGL context (${lost}) was lost before the first frame: ${GL_LOST_HELP}`);
     await quit();
   }
-  await warnIfSoftwareGL(page);
+  if (gl) await warnIfSoftwareGL(page);
   return { browser, page };
 }
-export function closeServer() { if (srv) srv.server.close(); }
+export async function closeAllBrowsers() {
+  await Promise.race([Promise.all([...browsers].map(b => b.close().catch(() => {}))), new Promise(r => setTimeout(r, 5000))]);
+  browsers.clear();
+}
+export function closeServer() {
+  if (srv) {
+    try { srv.server.close(); } catch {}
+    try { srv.server.closeAllConnections?.(); } catch {}
+    srv = null;
+    srvPromise = null;
+  }
+}

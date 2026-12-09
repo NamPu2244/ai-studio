@@ -15,21 +15,25 @@ This repository is a library of film styles. Each style has a `styles/<slug>/STY
 
 **Films outside `styles/` are the user's: no LemoLab credit, no watermark.**
 
-## Codex in this checkout
+## Antigravity in this checkout
 
-The repository skill is [`$lemo-opuscar`](.agents/skills/lemo-opuscar/SKILL.md). Apply the film workflow to film and style requests. For repository work, use the relevant code and maintainer guides.
+This repository is configured exclusively for **Antigravity**. The project skill is [`lemo-opuscar`](.agents/skills/lemo-opuscar/SKILL.md), discovered automatically from `.agents/skills/`.
 
-- Use the session's question interface when available and ask in chat otherwise.
+- Use `ask_question` when multiple-choice clarification helps and ask in chat otherwise.
 - Set `LEMO_OPUSCAR_HOME` to this checkout when running `setup.sh`. Use `LEMO_LOCAL_DEPS=1` with `deps` to keep dependency caches and Chromium here.
-- Use `my-styles/` as the default for new personal styles. See [the Codex guide](docs/codex.md) for local setup and image tools.
+- Use `my-styles/` as the default for new personal styles. See [the Antigravity guide](docs/antigravity.md) for local setup, Thai voice/fonts, sandbox rules, and image tools.
+- For styles marked ✦ (`"needs": ["image-generation"]`), use Antigravity's built-in `image-generator` subagent directly (do **not** look for `core/image/gen_image.py` or Codex CLI).
+- On macOS, headless Chromium (`core/render/still.mjs`, `video.mjs`, `events.mjs`, `readcheck.mjs`) and online tools (`tts_th.py`, `tts_zh.py`, `tools/fetch.sh`) need to run with `BypassSandbox: true` only for the specific command that requires browser IPC or network access.
 
-## Orca Company
+### Headless Lemo Studio Mode (Official Exception)
 
-When the human asks to act as the Orca Company Coordinator, follow the [company operating guide](docs/orca-company.md) for the objective in that message. Load the installed Orca orchestration guide before changing a Run, Task, or Dispatch. A worker with a Task and Dispatch ID follows its assignment, uses Orca to report its result, and does not delegate. If an actual Coordinator answer is required, keep the task pending until that answer arrives and has been applied.
+When invoked non-interactively by **Lemo Studio** (the user prompt begins with `HEADLESS LEMO STUDIO`), this exception supersedes the interactive multi-step workflow below:
+- Follow the Studio prompt's single-pass scope strictly: do **not** call `ask_question`, do **not** read `DIRECTOR.md`, `TECHNIQUE.md`, or `DEMO.md`, do **not** write `TREATMENT.md`, and do **not** run shell commands (`still.mjs`, `video.mjs`, `readcheck.mjs`, `tts`, `ffmpeg`, `fetch_demo.sh`).
+- Write only the exact target file requested by Studio (e.g. `shots.json`, `index.html`, or `cast.js`) inside the provided run directory, then stop immediately and reply with a brief summary. Lemo Studio runs pre-flight QA (`still.mjs`, `readcheck.mjs`), rendering, voiceover, music, SFX, and muxing automatically.
 
 ## Start
 
-- **Their own styles first.** Look up the user's saved styles before searching the library. In Codex, check `my-styles/README.md` first. Also check `~/lemo-my-styles/README.md` if it exists. [MY-STYLES.md](MY-STYLES.md) describes both indexes.
+- **Their own styles first.** Look up the user's saved styles before searching the library. Check `my-styles/README.md` first, then `~/lemo-my-styles/README.md` if it exists. [MY-STYLES.md](MY-STYLES.md) describes both indexes.
 - **Their language.** Talk to them in the language they write in. When they started the skill without writing anything, your first question is always the language, even when their settings, memory or earlier messages suggest one: a question headed "Language 语言" offering 中文, English, or a language they type. Use it from then on, and as the film's default language.
 - **No request yet** (they only started the skill, or said hello): offer the ways in with one question in their language, with the first as the recommended one:
   1. a film in a library style (**Finding the style**);
@@ -59,25 +63,7 @@ If the user hasn't picked a style:
 - Ask for the style name in chat so the user can enter any name from the list.
 
 <!-- style-list:start -->
-All 99 styles · 全部风格:
-
-- **剪辑纪实 Edit & Documentary** (8): 字幕新闻 Caption News, 1920s 新闻影片 1920s Newsreel, 实时倒计时分屏 Live Countdown Split-screen, 城市交响曲 City Symphony, 视觉调查 Visual Investigation, 构成主义蒙太奇 Constructivist Montage, 体育战术板 Sports Telestrator, 电视新闻包装 Broadcast News Package
-- **绘画插画 Painting & Illustration** (5): 蜡笔儿童绘本 Crayon Picture Book, 水彩笔刷 Watercolor Brush, 油画厚涂 Impasto Oil Painting, 钢笔淡彩 Urban Sketch · Pen & Wash, 彩铅科普插画 Colored-Pencil Science Illustration
-- **速写板书 Sketch & Board** (7): 一笔画 One-line Drawing, 白板讲解 Whiteboard Explainer, 黑板粉笔 Chalkboard, 视觉笔记 Sketchnote, 火柴人讲解 Stick-figure Explainer, 平板速写讲解 Tablet Sketch Explainer, 马克笔白纸速写 Marker on Paper
-- **传统工艺 Traditional Crafts** (7): 中国水墨 Chinese Ink Wash, 皮影戏 Shadow Puppetry, 浮世绘 Ukiyo-e, 红色窗花剪纸 Red Paper-cut, 纸雕灯影 Paper-cut Lightbox, 彩色玻璃窗 Stained Glass, 金箔彩绘 Gilded Illumination
-- **印刷版画 Print & Printmaking** (8): 孔版印刷 Risograph Print, 网点档案 Halftone Dossier, 木刻版画 Woodcut Print, 铜版画 Copperplate Engraving, 丝印旅行海报 Silkscreen Travel Poster, 刮版画长镜头 Scratchboard Long Take, 波普艺术 Pop Art, 复古版画拼贴 Vintage Engraving Collage
-- **平面排版 Graphic & Type** (8): 瑞士动态排版 Swiss Motion Graphics, 60s 间谍片头 60s Spy Title Sequence, 装饰艺术 Art Deco, 象形运动图形 Pictogram Motion, 包豪斯几何 Bauhaus Shapes, 扁平尺度漫游 Scale Zoom Explainer, 文字闪切 Text Flash Cuts ✦, 剪影律动 Silhouette Rhythm
-- **线稿图解 Line Diagrams** (8): 工程蓝图 Blueprint, 等距信息图 Isometric Infographic, 产品拆解 Exploded Teardown, 线稿剖面图解 Line-Art Cutaway, 分色机械图解 Color-Coded Mechanism, 说明书插画 Instruction Manual Art, 笔式绘图仪 Pen Plotter, 流水线图解 Assembly-Line Diagram
-- **卡通动画 Cartoons** (6): 1930s 橡皮管卡通 1930s Rubber Hose Cartoon, 80 年代赛璐璐动画 80s Cel Anime, 科幻情景喜剧卡通 Sci-Fi Sitcom Toon, 50s 扁平卡通 Mid-century Cartoon, 搞笑历史卡通 Comic History Cartoon ✦, 黑白漫画分格 Manga Panels ✦
-- **电子游戏 Games** (4): 16-bit 像素 RPG 16-bit Pixel RPG, 2.5D 像素 2.5D Pixel Art, 微游戏快闪 Microgame Frenzy, 节奏综艺 Rhythm Game Show
-- **胶片录像 Film & Tape** (5): CRT 字符终端 CRT ASCII Terminal, 1920s 默片 1920s Silent Film, 后室录像带 Liminal Found Footage, 胶片直刻 Scratch Film, 双重曝光 Double Exposure
-- **屏幕界面 Screens & Interfaces** (6): 暗色科技发布 Dark Tech Keynote, 像素小人录屏 Mascot Screencast, 科幻全息界面 Sci-fi Hologram HUD, 桌面卡片穿梭 Tabletop App Flythrough, 表格动画 Spreadsheet Film, 1-bit 点阵 1-bit Dither
-- **发光线条 Light & Lines** (5): 电路板 Circuit Board, 萤火光点 Firefly Pointillism, 流场风线 Flow-field Wind Lines, 示波器数学 Oscilloscope Math, 霓虹灯管 Neon Tubes
-- **立体微缩 3D & Miniature** (8): 积木玩具 Brick Toy, 纸片立体书 Paper Pop-up Book, 移轴微缩 Tilt-Shift Miniature, 低多边形等距 Low-poly Isometric Island, 玻璃质感产品 Glass Product Render, 孟菲斯微缩景观 Memphis Diorama, 等距小人场景 Isometric People Scene, 蜡笔立体世界 Crayon World 3D
-- **仪器实证 Instruments & Evidence** (8): 卫星简报 Satellite Briefing, 工程简报板 Engineering Briefing Board, 点云测绘 LiDAR Survey, 显微镜下 Under the Microscope, 档案看片台 Archive Light Table, 安检 X 光 Security X-ray, 雷达扫描纪录片 Radar Sweep Documentary, 热成像 Thermal Camera
-- **数据地图 Data & Maps** (6): 数据叙事 Data Storytelling, 白模投影 Projection-Mapped Model, 数据实物化 Data Physicalization, 地铁线路图 Transit Map, 立体地图解说 3D Map Explainer, 小人模拟实验 Blob Simulation
-
-✦ draws with an image generator: the user's Codex CLI, or another image tool they have. Without one the film cannot start (core/README.md, "Image generation"). Say so when you suggest the style.
+All 99 styles (grouped by 15 categories, with English/Chinese names and demo links) are indexed in [`styles/README.md`](styles/README.md). Read `styles/README.md` only when browsing or matching a style name; ✦ styles use Antigravity's built-in `image-generator` subagent (`"needs": ["image-generation"]`).
 <!-- style-list:end -->
 
 ## Workflow
@@ -88,9 +74,9 @@ All 99 styles · 全部风格:
    - the film's language, if it isn't obvious (default: the language they write in or chose, for voice and subtitles);
    - whether they want to review a storyboard first (default: no);
    - anything missing on their machine: before you ask, run `sh plugin/skills/lemo-opuscar/scripts/setup.sh` from the library root (no arguments: it takes seconds and lists every missing system tool at once) and include what it reports. Start `… setup.sh deps` (core only) in the background, if it isn't already running: it takes a few minutes the first time. Add the voice and music tiers later, only if the film needs them (TECHNIQUE.md §1);
-   - for a style marked ✦, how they will make the images, but only when the image check below fails.
+   - for a style marked ✦, confirm whether to generate images with Antigravity's built-in `image-generator` subagent or use images the user supplies.
 
-   **A style marked ✦ draws with an image generator** (its `style.json` says `"needs": ["image-generation"]`). Use the session image tool if available. Otherwise run `python3 core/image/gen_image.py --check` from the library root alongside `setup.sh` before you write the questions. If the CLI check fails, put its reason and the question in the same message: what will they make the images with instead (another image API or app, or their own drawings; you give them the prompts and the file names)? With no image generator at all, tell them plainly that a film in this style can't start, and offer two or three other styles that fit their topic. Never draw the characters in code as a stand-in.
+   **A style marked ✦ draws with an image generator** (its `style.json` says `"needs": ["image-generation"]`). Use Antigravity's built-in `image-generator` subagent with the style's prompts, reference sheets, and aspect ratios, then copy/save the returned images to the paths required by the film. If the user prefers to supply their own images or use another image tool, give them the prompts and exact file names. Never draw the characters in code as a stand-in.
 
    Skip what their request already answers. If a decision is needed, ask once and wait for the reply. Fill the other gaps with sensible defaults, sum up the brief and start.
 2. **Treatment.** Write `TREATMENT.md` in the project folder (DIRECTOR.md §4), before you open the demo (an Edit & Documentary style gathers its material first: **Treatment first** above).
@@ -105,6 +91,6 @@ Report progress in the user's language. If a step fails, read the error, fix the
 
 - The film's project folder is `films/<name>/` in a clone (ignored by git), or `<name>/` in the user's folder in skill mode (see the skill's `SKILL.md`). Wherever a guide says `films/<name>/`, read "the project folder". Work only there, unless the user asks you to work in their own project.
 - Run `node core/…` and `sh tools/…` from the library root (`$LIB` in skill mode).
-- In a sparse checkout, get missing demo files with `sh plugin/skills/lemo-opuscar/scripts/setup.sh demo <slug>` once the workflow calls for them. See the [Codex guide](docs/codex.md) for other optional files.
+- To fetch a demo's reference source from upstream on demand, run `sh tools/fetch_demo.sh <slug>` once the workflow calls for it. See the [Antigravity guide](docs/antigravity.md) for local setup, Thai TTS/fonts, and optional files.
 - `core/` has ready-made tools (rendering, TTS, speech check, sampler, sfx, mux). Use them or your own stack, but don't edit `core/` or `styles/` for a user's film.
 - Never kill processes you didn't start. Don't leave background processes running.

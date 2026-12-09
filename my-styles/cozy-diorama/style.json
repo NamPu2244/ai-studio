@@ -1,0 +1,22 @@
+{
+  "slug": "cozy-diorama",
+  "en": "Cozy Painted Diorama",
+  "cn": "暖绘微缩剧场",
+  "based_on": "paper-popup",
+  "borrows": ["hd-2d", "lowpoly-island"],
+  "library_version": "0bbd18b",
+  "created": "2026-12-09",
+  "renderer": "three",
+  "hasEngine": true,
+  "defaultFps": 30,
+  "grain": 0,
+  "musicPalette": "whimsical",
+  "uses": [
+    "นิทานแฟนตาซี",
+    "ฉาก 2.5D ดินปั้นและไม้เพ้นท์มือ",
+    "ตัวละคร Chibi Cutout",
+    "แสงเงา 2 อุณหภูมิ & Tilt-Shift"
+  ],
+  "line": "A hand-painted 3D clay-and-wood miniature fantasy diorama lit with rich two-temperature light, shadow-casting lanterns and tilt-shift depth, where charming 2.5-head Chibi cutout characters hop, turn and live inside real light and shadow.",
+  "line_cn": "手绘质感 3D 陶土与木艺微缩奇幻剧场，融合双色温光影、实景投影提灯与移轴景深，2.5 头身手绘剪纸风 Q 版角色在真实光影中行走互动。"
+}

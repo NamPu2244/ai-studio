@@ -12,7 +12,11 @@ if (!process.env.PLAYWRIGHT_BROWSERS_PATH &&
 
 export const EXE = process.env.PLAYWRIGHT_CHROME || undefined;   // undefined = let playwright find it
 const angle = process.env.LEMO_ANGLE || (process.platform === 'darwin' ? 'metal' : 'default');
-export const ARGS = [...(angle === 'default' ? [] : [`--use-angle=${angle}`]), '--enable-gpu', '--ignore-gpu-blocklist', '--font-render-hinting=none', '--force-color-profile=srgb'];
+export const ARGS = [
+  ...(angle === 'default' ? [] : [`--use-angle=${angle}`]),
+  ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
+  '--enable-gpu', '--ignore-gpu-blocklist', '--font-render-hinting=none', '--force-color-profile=srgb',
+];
 
 // A lost WebGL context leaves the page alive but no longer drawing: the frames come out blank and the render would still
 // exit 0. Two causes: a virtualised GPU (most cloud VMs and CI runners: Chrome creates the context and drops it right away),
@@ -25,7 +29,9 @@ export const GL_LOST_HELP = 'every frame from then on would come out blank. Eith
   '  or the GPU dropped it: on a virtualised GPU (most cloud VMs and CI runners) Chrome starts WebGL on it and then drops it; run with\n' +
   '  LEMO_ANGLE=swiftshader (software rendering, slower; see core/README.md).';
 export const WATCH_GL_LOST = `(() => {
-  const own = new WeakSet(), wrapped = new WeakSet(), lost = new Set(), name = c => c && c.id ? 'canvas#' + c.id : 'canvas';
+  const own = new WeakSet(), wrapped = new WeakSet(), hooked = new WeakSet(), lost = new Set(), name = c => c && c.id ? 'canvas#' + c.id : 'canvas';
+  const onLost = e => { if (own.has(e.target)) return; lost.add(e.target); window.__glLost = name(e.target); window.__glLostEver = window.__glLostEver || name(e.target); };
+  const onRestored = e => { own.delete(e.target); lost.delete(e.target); window.__glLost = lost.size ? name([...lost][0]) : null; };
   for (const C of [self.WebGLRenderingContext, self.WebGL2RenderingContext]) if (C) {
     const get = C.prototype.getExtension;
     C.prototype.getExtension = function (n) {
@@ -37,10 +43,22 @@ export const WATCH_GL_LOST = `(() => {
       return x;
     };
   }
-  addEventListener('webglcontextlost', e => { if (own.has(e.target)) return; lost.add(e.target); window.__glLost = name(e.target); }, true);
-  addEventListener('webglcontextrestored', e => { own.delete(e.target); lost.delete(e.target); window.__glLost = lost.size ? name([...lost][0]) : null; }, true);
+  for (const T of [self.HTMLCanvasElement, self.OffscreenCanvas]) if (T && T.prototype && T.prototype.getContext) {
+    const orig = T.prototype.getContext;
+    T.prototype.getContext = function (type) {
+      const ctx = orig.apply(this, arguments);
+      if (ctx && /webgl/i.test(String(type)) && !hooked.has(this) && typeof this.addEventListener === 'function') {
+        hooked.add(this);
+        this.addEventListener('webglcontextlost', onLost, false);
+        this.addEventListener('webglcontextrestored', onRestored, false);
+      }
+      return ctx;
+    };
+  }
+  addEventListener('webglcontextlost', onLost, true);
+  addEventListener('webglcontextrestored', onRestored, true);
 })();`;
-export const glLost = page => page.evaluate(() => window.__glLost || null);
+export const glLost = page => page.evaluate(() => window.__glLost || window.__glLostEver || null);
 
 // warn once if WebGL ended up on software rendering (2D-canvas demos are unaffected; never fails the render)
 let warned = false;

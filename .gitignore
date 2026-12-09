@@ -1,14 +1,14 @@
 node_modules/
 .venv/
+.venv-clone/
+studio/voices/raw/
 .lemo-deps.lock/
 /.lemo-cache/
 __pycache__/
 .DS_Store
 
 # Local agent state, credentials and databases
-/.codex/
 /.gemini/
-/.orca/
 /.aws/
 .env
 .env.*
@@ -104,9 +104,8 @@ styles/*/demo/stills/*
 # Illustrative plates a demo's build needs (AI-generated, credited in CREDITS) are committed, not re-fetched
 !styles/news-package/demo/assets/plates/*.jpg
 
-# The user's own films (what the agent makes)
+# The user's own films stay local; personal styles in /my-styles/ are tracked
 /films/
-/my-styles/
 
 
 # Production logs are internal: they stay local
@@ -161,3 +160,9 @@ styles/*/demo/stills/*_v1*
 
 # isometric-picture-book: the character list its font subset step writes
 styles/isometric-picture-book/demo/tools/chars.txt
+
+# ---- Local fetched caches & OS junk ----
+**/.DS_Store
+**/__pycache__/
+styles/*/poster.jpg
+styles/*/demo/
