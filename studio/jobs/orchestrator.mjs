@@ -5,9 +5,9 @@ import { randomUUID } from 'node:crypto';
 import { cp, lstat, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  allVoices, atomicJson, cleanCharacters, cleanGlossary, cleanShots, findStyle,
-  makeEpisode, persist, problem, projectDir, ratios, readStudioSettings,
-  shotsDuration, targetOf, text,
+  allVoices, atomicJson, cleanCharacters, cleanGlossary, cleanOpenLoops, cleanShots, findStyle,
+  isContinuitySeries, isSeriesType, makeEpisode, persist, problem, projectDir, ratios,
+  readStudioSettings, shotsDuration, targetOf, text,
 } from '../store.mjs';
 import {
   makeAiCinemaArtPrompt, makeDiscussPrompt, makePlanPrompt, makeRepairPrompt, makeShotRevisePrompt,
@@ -25,10 +25,61 @@ import {
 } from './voice.mjs';
 import {
   checkSource, detectVendorLibs, hasCompleteOutput, persistSeriesCastRig,
-  readSourceTextBundle, recoverMisplacedFile, runVisualQA, stageAssets,
-  stagePreviousSource, stageSeriesCastRig, stageStyleEngine,
+  persistSeriesCharacterSheet, readSourceTextBundle, recoverMisplacedFile, runVisualQA,
+  stageAssets, stagePreviousSource, stageSeriesCastRig, stageSeriesCharacterSheet,
+  stageStyleEngine,
 } from './qa.mjs';
 import { renderAndMux } from './media.mjs';
+
+const LEGACY_CHARACTERS_SCHEMA = {
+  type: 'array',
+  maxItems: 12,
+  items: {
+    type: 'object',
+    required: ['name', 'role', 'appearance'],
+    properties: {
+      name: { type: 'string' },
+      role: { type: 'string' },
+      appearance: { type: 'string' },
+      voiceNote: { type: 'string' },
+    },
+  },
+};
+
+const CONTINUITY_CHARACTERS_SCHEMA = {
+  type: 'array',
+  maxItems: 12,
+  items: {
+    type: 'object',
+    required: ['name', 'role', 'appearance'],
+    properties: {
+      name: { type: 'string' },
+      role: { type: 'string' },
+      appearance: { type: 'string' },
+      voice: { type: 'string' },
+      voiceNote: { type: 'string' },
+    },
+  },
+};
+
+const GLOSSARY_SCHEMA = {
+  type: 'array',
+  maxItems: 25,
+  items: {
+    type: 'object',
+    required: ['from', 'to'],
+    properties: {
+      from: { type: 'string' },
+      to: { type: 'string' },
+    },
+  },
+};
+
+const OPEN_LOOPS_SCHEMA = {
+  type: 'array',
+  maxItems: 8,
+  items: { type: 'string' },
+};
 
 export const PLAN_JSON_SCHEMA = {
   type: 'object',
@@ -63,38 +114,29 @@ export const PLAN_JSON_SCHEMA = {
   },
 };
 
+export const CONTINUITY_PLAN_JSON_SCHEMA = {
+  type: 'object',
+  required: ['concept', 'summary', 'shots'],
+  properties: {
+    concept: { type: 'string' },
+    summary: { type: 'string' },
+    episodeSummary: { type: 'string' },
+    endingHook: { type: 'string' },
+    openLoops: OPEN_LOOPS_SCHEMA,
+    characters: CONTINUITY_CHARACTERS_SCHEMA,
+    glossary: GLOSSARY_SCHEMA,
+    shots: PLAN_JSON_SCHEMA.properties.shots,
+  },
+};
+
 export const SPLIT_CHAPTER_SCHEMA = {
   type: 'object',
   required: ['summary', 'episodes'],
   properties: {
     premise: { type: 'string' },
     summary: { type: 'string' },
-    characters: {
-      type: 'array',
-      maxItems: 12,
-      items: {
-        type: 'object',
-        required: ['name', 'role', 'appearance'],
-        properties: {
-          name: { type: 'string' },
-          role: { type: 'string' },
-          appearance: { type: 'string' },
-          voiceNote: { type: 'string' },
-        },
-      },
-    },
-    glossary: {
-      type: 'array',
-      maxItems: 25,
-      items: {
-        type: 'object',
-        required: ['from', 'to'],
-        properties: {
-          from: { type: 'string' },
-          to: { type: 'string' },
-        },
-      },
-    },
+    characters: LEGACY_CHARACTERS_SCHEMA,
+    glossary: GLOSSARY_SCHEMA,
     episodes: {
       type: 'array',
       minItems: 2,
@@ -113,8 +155,81 @@ export const SPLIT_CHAPTER_SCHEMA = {
   },
 };
 
+export const CONTINUITY_SPLIT_CHAPTER_SCHEMA = {
+  type: 'object',
+  required: ['summary', 'episodes'],
+  properties: {
+    premise: { type: 'string' },
+    summary: { type: 'string' },
+    characters: CONTINUITY_CHARACTERS_SCHEMA,
+    glossary: GLOSSARY_SCHEMA,
+    episodes: {
+      type: 'array',
+      minItems: 2,
+      maxItems: 8,
+      items: {
+        type: 'object',
+        required: ['title', 'summary', 'concept', 'shots'],
+        properties: {
+          title: { type: 'string' },
+          summary: { type: 'string' },
+          concept: { type: 'string' },
+          endingHook: { type: 'string' },
+          openLoops: OPEN_LOOPS_SCHEMA,
+          shots: PLAN_JSON_SCHEMA.properties.shots,
+        },
+      },
+    },
+  },
+};
+
+export function applySeriesMemoryUpdates(working, target, parsed) {
+  if (!working || !parsed || typeof parsed !== 'object' || !isContinuitySeries(working)) return;
+  if (target) {
+    const nextSummary = text(parsed.episodeSummary, 2000) || text(parsed.concept, 2000) || text(parsed.summary, 2000);
+    if (nextSummary) target.summary = nextSummary;
+    if (typeof parsed.endingHook === 'string') {
+      target.endingHook = text(parsed.endingHook, 500);
+    }
+    if (Array.isArray(parsed.openLoops)) {
+      target.openLoops = cleanOpenLoops(parsed.openLoops);
+    }
+  }
+  if (Array.isArray(parsed.characters) && parsed.characters.length) {
+    const namedIncoming = parsed.characters.filter(c => typeof c?.name === 'string' && c.name.trim());
+    if (namedIncoming.length) {
+      if (!working.series || typeof working.series !== 'object') {
+        working.series = { premise: '', characters: [] };
+      }
+      const existing = Array.isArray(working.series.characters) ? [...working.series.characters] : [];
+      const byName = new Map(existing.map((c, idx) => [String(c.name || '').trim().toLowerCase(), idx]));
+      for (const inc of cleanCharacters(namedIncoming)) {
+        const key = inc.name.trim().toLowerCase();
+        if (!key) continue;
+        if (byName.has(key)) {
+          const idx = byName.get(key);
+          if (!existing[idx].voice && inc.voice) {
+            existing[idx] = { ...existing[idx], voice: inc.voice };
+          }
+        } else if (existing.length < 20) {
+          byName.set(key, existing.length);
+          existing.push(inc);
+        }
+      }
+      working.series.characters = existing;
+    }
+  }
+  if (Array.isArray(parsed.glossary) && parsed.glossary.length) {
+    working.glossary = cleanGlossary([...(working.glossary || []), ...parsed.glossary]);
+  }
+}
+
 async function readGeneratedShots(dir, fallbackReply = '', pacing = PACING_PROFILES.balanced, prevShots = []) {
   const file = path.join(dir, 'shots.json');
+  const empty = {
+    shots: null, summary: '', concept: '', episodeSummary: '', endingHook: undefined,
+    openLoops: undefined, characters: [], glossary: [],
+  };
   let raw = null;
   try {
     raw = JSON.parse(await readFile(file, 'utf8'));
@@ -124,9 +239,9 @@ async function readGeneratedShots(dir, fallbackReply = '', pacing = PACING_PROFI
       try { raw = JSON.parse(match[1]); } catch { raw = null; }
     }
   }
-  if (!raw) return { shots: null, summary: '', concept: '' };
+  if (!raw) return empty;
   const list = Array.isArray(raw) ? raw : raw?.shots;
-  if (!Array.isArray(list) || !list.length) return { shots: null, summary: '', concept: '' };
+  if (!Array.isArray(list) || !list.length) return empty;
   const prevById = new Map((prevShots || []).filter(p => p?.id).map(p => [p.id, p]));
   const normalized = list.map((s, idx) => {
     const est = estimateSpeechSeconds(s.say || s.voice, idx === list.length - 1, pacing);
@@ -149,7 +264,14 @@ async function readGeneratedShots(dir, fallbackReply = '', pacing = PACING_PROFI
   const shots = cleanShots(normalized);
   const summary = typeof raw?.summary === 'string' ? text(raw.summary, 600) : '';
   const concept = typeof raw?.concept === 'string' ? text(raw.concept, 800) : '';
-  return { shots, summary, concept };
+  const episodeSummary = typeof raw?.episodeSummary === 'string' ? text(raw.episodeSummary, 2000) : '';
+  const endingHook = typeof raw?.endingHook === 'string' ? text(raw.endingHook, 500) : undefined;
+  const openLoops = Array.isArray(raw?.openLoops) ? cleanOpenLoops(raw.openLoops) : undefined;
+  const characters = Array.isArray(raw?.characters)
+    ? cleanCharacters(raw.characters.filter(c => typeof c?.name === 'string' && c.name.trim()))
+    : [];
+  const glossary = Array.isArray(raw?.glossary) ? cleanGlossary(raw.glossary) : [];
+  return { shots, summary, concept, episodeSummary, endingHook, openLoops, characters, glossary };
 }
 
 async function pruneOldRuns(project) {
@@ -194,12 +316,13 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
 
   // 0) SPLIT CHAPTER -> MULTI-EP SERIES
   if (job.kind === 'split-chapter') {
-    if (working.type !== 'series') throw new Error('คำสั่งแยกนิยายเป็นหลาย EP ใช้ได้กับโปรไฟล์แบบซีรีส์รายตอนครับ');
+    if (!isSeriesType(working.type)) throw new Error('คำสั่งแยกนิยายเป็นหลาย EP ใช้ได้กับโปรไฟล์แบบซีรีส์รายตอนครับ');
+    const isContinuity = isContinuitySeries(working);
     const tPlan = Date.now();
     setStage(job, 'planning', 24, 'กำลังอ่านนิยายทั้งบท แยกตอน (EP) ดึงตัวละคร และวางสตอรีบอร์ดทุกตอน…', 'split-chapter -> multi-EP');
     const { digest: styleDigest } = await getStyleDigest(style, 'plan');
     const schemaPath = path.join(sourcePath, '.split-schema.json');
-    await atomicJson(schemaPath, SPLIT_CHAPTER_SCHEMA);
+    await atomicJson(schemaPath, isContinuity ? CONTINUITY_SPLIT_CHAPTER_SCHEMA : SPLIT_CHAPTER_SCHEMA);
     const started = Date.now();
     const reply = await runAntigravity(job, working, sourcePath, makeSplitChapterPrompt(working, target, style, sourcePath, { styleDigest }), {
       timeoutMs: 8 * 60000, stallMs: 0, role: 'plan', expectedFile: 'chapter-plan.json', jsonSchemaPath: schemaPath, checkComplete: hasCompleteOutput,
@@ -220,72 +343,136 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     }
 
     if (raw.premise && !working.series.premise) working.series.premise = text(raw.premise, 4000);
-    if (Array.isArray(raw.characters) && raw.characters.length) {
-      const existing = working.series.characters || [];
-      const seenNames = new Set(existing.map(c => c.name.trim().toLowerCase()));
-      const incoming = cleanCharacters(raw.characters).filter(c => !seenNames.has(c.name.trim().toLowerCase()));
-      working.series.characters = [...existing, ...incoming].slice(0, 20);
-    }
-    if (Array.isArray(raw.glossary) && raw.glossary.length) {
-      working.glossary = cleanGlossary([...(working.glossary || []), ...raw.glossary]);
+    if (isContinuity) {
+      applySeriesMemoryUpdates(working, null, { characters: raw.characters, glossary: raw.glossary });
+    } else {
+      if (Array.isArray(raw.characters) && raw.characters.length) {
+        const existing = working.series.characters || [];
+        const seenNames = new Set(existing.map(c => c.name.trim().toLowerCase()));
+        const incoming = cleanCharacters(raw.characters).filter(c => !seenNames.has(c.name.trim().toLowerCase()));
+        working.series.characters = [...existing, ...incoming].slice(0, 20);
+      }
+      if (Array.isArray(raw.glossary) && raw.glossary.length) {
+        working.glossary = cleanGlossary([...(working.glossary || []), ...raw.glossary]);
+      }
     }
 
-    const canReuseActive = !target.shots?.length && !target.output;
-    const createdTitles = [];
-    let firstTargetId = target.id;
     let nextNum = working.episodes.reduce((m, e) => Math.max(m, Number(e.number) || 0), 0);
+    const createdTitles = [];
+    let firstTargetId = isContinuity ? '' : target.id;
     const pacing = pacingOf(working);
 
-    raw.episodes.slice(0, 8).forEach((epData, idx) => {
-      const rawShots = Array.isArray(epData?.shots) ? epData.shots : [];
-      if (!rawShots.length) return;
-      let normShots;
-      try {
-        normShots = cleanShots(rawShots.map((s, sIdx, arr) => {
-          const est = estimateSpeechSeconds(s.say || s.voice, sIdx === arr.length - 1, pacing);
-          return { ...s, seconds: round2(Math.max(2.0, Number(s.seconds) || 0, est)) };
-        }));
-      } catch {
-        const capped = rawShots.map((s, sIdx, arr) => {
-          const est = estimateSpeechSeconds(s.say || s.voice, sIdx === arr.length - 1, pacing);
-          return { ...s, seconds: Math.min(25, round2(Math.max(2.0, Number(s.seconds) || 0, est))) };
-        }).slice(0, 24);
-        normShots = cleanShots(capped);
-      }
-      if (!normShots.length) return;
-      const epTitle = text(epData.title, 100) || ('ตอนที่ ' + (nextNum + 1));
-      const epSummary = text(epData.summary, 2000);
-      const epConcept = text(epData.concept, 800);
-      const estDur = round2(normShots.reduce((sum, s) => sum + s.seconds, 0));
+    if (isContinuity) {
+      const canReuseActive = !target.shots?.length && !target.output && (Number(target.number) || 0) >= nextNum;
+      let reusedActive = false;
 
-      if (idx === 0 && canReuseActive) {
-        target.title = epTitle;
-        target.summary = epSummary;
-        target.treatment = epConcept;
-        target.shots = normShots;
-        target.checkpoint = null;
-        target.updatedAt = new Date().toISOString();
-        firstTargetId = target.id;
-        createdTitles.push(`EP ${String(target.number).padStart(2, '0')} ${epTitle} (${normShots.length} ฉาก · ~${estDur.toFixed(0)} วิ)`);
-      } else if (working.episodes.length < 50) {
-        nextNum++;
-        const ep = makeEpisode(nextNum, {
-          title: epTitle,
-          summary: epSummary,
-          treatment: epConcept,
-          durationMode: 'auto',
-          shots: normShots,
-        });
-        working.episodes.push(ep);
-        if (idx === 0) firstTargetId = ep.id;
-        createdTitles.push(`EP ${String(ep.number).padStart(2, '0')} ${epTitle} (${normShots.length} ฉาก · ~${estDur.toFixed(0)} วิ)`);
-      }
-    });
+      raw.episodes.slice(0, 8).forEach(epData => {
+        const rawShots = Array.isArray(epData?.shots) ? epData.shots : [];
+        if (!rawShots.length) return;
+        let normShots;
+        try {
+          normShots = cleanShots(rawShots.map((s, sIdx, arr) => {
+            const est = estimateSpeechSeconds(s.say || s.voice, sIdx === arr.length - 1, pacing);
+            return { ...s, seconds: round2(Math.max(2.0, Number(s.seconds) || 0, est)) };
+          }));
+        } catch {
+          const capped = rawShots.map((s, sIdx, arr) => {
+            const est = estimateSpeechSeconds(s.say || s.voice, sIdx === arr.length - 1, pacing);
+            return { ...s, seconds: Math.min(25, round2(Math.max(2.0, Number(s.seconds) || 0, est))) };
+          }).slice(0, 24);
+          normShots = cleanShots(capped);
+        }
+        if (!normShots.length) return;
+        const epSummary = text(epData.summary, 2000);
+        const epConcept = text(epData.concept, 800);
+        const epEndingHook = typeof epData.endingHook === 'string' ? text(epData.endingHook, 500) : undefined;
+        const epOpenLoops = Array.isArray(epData.openLoops) ? cleanOpenLoops(epData.openLoops) : undefined;
+        const estDur = round2(normShots.reduce((sum, s) => sum + s.seconds, 0));
+
+        if (!reusedActive && canReuseActive) {
+          reusedActive = true;
+          const epTitle = text(epData.title, 100) || ('ตอนที่ ' + target.number);
+          target.title = epTitle;
+          target.summary = epSummary;
+          if (epEndingHook !== undefined) target.endingHook = epEndingHook;
+          if (epOpenLoops !== undefined) target.openLoops = epOpenLoops;
+          target.treatment = epConcept;
+          target.shots = normShots;
+          target.checkpoint = null;
+          target.updatedAt = new Date().toISOString();
+          if (!firstTargetId) firstTargetId = target.id;
+          createdTitles.push(`EP ${String(target.number).padStart(2, '0')} ${epTitle} (${normShots.length} ฉาก · ~${estDur.toFixed(0)} วิ)`);
+        } else if (working.episodes.length < 50) {
+          nextNum++;
+          const epTitle = text(epData.title, 100) || ('ตอนที่ ' + nextNum);
+          const ep = makeEpisode(nextNum, {
+            title: epTitle,
+            summary: epSummary,
+            endingHook: epEndingHook || '',
+            openLoops: epOpenLoops || [],
+            treatment: epConcept,
+            durationMode: 'auto',
+            shots: normShots,
+          });
+          working.episodes.push(ep);
+          if (!firstTargetId) firstTargetId = ep.id;
+          createdTitles.push(`EP ${String(ep.number).padStart(2, '0')} ${epTitle} (${normShots.length} ฉาก · ~${estDur.toFixed(0)} วิ)`);
+        }
+      });
+    } else {
+      const canReuseActive = !target.shots?.length && !target.output;
+
+      raw.episodes.slice(0, 8).forEach((epData, idx) => {
+        const rawShots = Array.isArray(epData?.shots) ? epData.shots : [];
+        if (!rawShots.length) return;
+        let normShots;
+        try {
+          normShots = cleanShots(rawShots.map((s, sIdx, arr) => {
+            const est = estimateSpeechSeconds(s.say || s.voice, sIdx === arr.length - 1, pacing);
+            return { ...s, seconds: round2(Math.max(2.0, Number(s.seconds) || 0, est)) };
+          }));
+        } catch {
+          const capped = rawShots.map((s, sIdx, arr) => {
+            const est = estimateSpeechSeconds(s.say || s.voice, sIdx === arr.length - 1, pacing);
+            return { ...s, seconds: Math.min(25, round2(Math.max(2.0, Number(s.seconds) || 0, est))) };
+          }).slice(0, 24);
+          normShots = cleanShots(capped);
+        }
+        if (!normShots.length) return;
+        const epTitle = text(epData.title, 100) || ('ตอนที่ ' + (nextNum + 1));
+        const epSummary = text(epData.summary, 2000);
+        const epConcept = text(epData.concept, 800);
+        const estDur = round2(normShots.reduce((sum, s) => sum + s.seconds, 0));
+
+        if (idx === 0 && canReuseActive) {
+          target.title = epTitle;
+          target.summary = epSummary;
+          target.treatment = epConcept;
+          target.shots = normShots;
+          target.checkpoint = null;
+          target.updatedAt = new Date().toISOString();
+          firstTargetId = target.id;
+          createdTitles.push(`EP ${String(target.number).padStart(2, '0')} ${epTitle} (${normShots.length} ฉาก · ~${estDur.toFixed(0)} วิ)`);
+        } else if (working.episodes.length < 50) {
+          nextNum++;
+          const ep = makeEpisode(nextNum, {
+            title: epTitle,
+            summary: epSummary,
+            treatment: epConcept,
+            durationMode: 'auto',
+            shots: normShots,
+          });
+          working.episodes.push(ep);
+          if (idx === 0) firstTargetId = ep.id;
+          createdTitles.push(`EP ${String(ep.number).padStart(2, '0')} ${epTitle} (${normShots.length} ฉาก · ~${estDur.toFixed(0)} วิ)`);
+        }
+      });
+    }
     if (!createdTitles.length) {
       throw new Error('ระบบยังแยกตอนนิยายไม่สำเร็จ กรุณาลองส่งอีกครั้งครับ');
     }
 
-    working.activeEpisodeId = firstTargetId;
+    working.activeEpisodeId = firstTargetId || target.id;
     const firstEp = targetOf(working, firstTargetId);
     const charCount = (working.series.characters || []).length;
     const glossCount = (working.glossary || []).length;
@@ -319,11 +506,12 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
 
   // 1) PLAN ONLY
   if (job.kind === 'plan') {
+    const isContinuity = isContinuitySeries(working);
     const tPlan = Date.now();
     setStage(job, 'planning', 30, 'กำลังวางโครงเรื่อง แบ่งฉาก และกะจังหวะความยาวให้พอดี…', 'เริ่มวางสตอรีบอร์ดสไตล์ ' + style.name);
     const { digest: styleDigest } = await getStyleDigest(style, 'plan');
     const schemaPath = path.join(sourcePath, '.plan-schema.json');
-    await atomicJson(schemaPath, PLAN_JSON_SCHEMA);
+    await atomicJson(schemaPath, isContinuity ? CONTINUITY_PLAN_JSON_SCHEMA : PLAN_JSON_SCHEMA);
     const started = Date.now();
     const reply = await runAntigravity(job, working, sourcePath, makePlanPrompt(working, target, style, sourcePath, { styleDigest }), {
       timeoutMs: 6 * 60000, stallMs: 0, role: 'plan', expectedFile: 'shots.json', jsonSchemaPath: schemaPath, checkComplete: hasCompleteOutput,
@@ -338,7 +526,11 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     }
     target.shots = planned.shots;
     if (planned.concept) target.treatment = planned.concept;
-    if (working.type === 'series' && !target.summary && planned.concept) target.summary = planned.concept;
+    if (isContinuity) {
+      applySeriesMemoryUpdates(working, target, planned);
+    } else if (working.type === 'series' && !target.summary && planned.concept) {
+      target.summary = planned.concept;
+    }
     target.checkpoint = null;
     const totalEst = shotsDuration(target);
     const summaryLine = planned.summary
@@ -534,11 +726,12 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
   // 3) PRODUCE / RESUME / CHAT (One-shot)
   let assistantReply = '';
   if (job.kind === 'chat') {
+    const isContinuity = isContinuitySeries(working);
     const tPlan = Date.now();
     setStage(job, 'planning', 14, 'กำลังวางโครงเรื่อง แบ่งฉาก และกะความยาวให้ลงตัว…', 'วางแผนสตอรีบอร์ดอัตโนมัติ');
     const { digest: styleDigest } = await getStyleDigest(style, 'plan');
     const schemaPath = path.join(sourcePath, '.plan-schema.json');
-    await atomicJson(schemaPath, PLAN_JSON_SCHEMA);
+    await atomicJson(schemaPath, isContinuity ? CONTINUITY_PLAN_JSON_SCHEMA : PLAN_JSON_SCHEMA);
     const planStarted = Date.now();
     const planReply = await runAntigravity(job, working, sourcePath, makePlanPrompt(working, target, style, sourcePath, { styleDigest }), {
       timeoutMs: 6 * 60000, stallMs: 0, role: 'plan', expectedFile: 'shots.json', jsonSchemaPath: schemaPath, checkComplete: hasCompleteOutput,
@@ -552,7 +745,11 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     }
     target.shots = planned.shots;
     if (planned.concept) target.treatment = planned.concept;
-    if (working.type === 'series' && !target.summary && planned.concept) target.summary = planned.concept;
+    if (isContinuity) {
+      applySeriesMemoryUpdates(working, target, planned);
+    } else if (working.type === 'series' && !target.summary && planned.concept) {
+      target.summary = planned.concept;
+    }
   } else if (!target.shots?.length) {
     throw new Error('ยังไม่มีฉากในสตอรีบอร์ด กรุณาวางสตอรีบอร์ดหรือเพิ่มอย่างน้อย 1 ฉากก่อนสร้างวิดีโอ');
   }
@@ -585,7 +782,15 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     target.checkpoint = ck;
     liveTarget.shots = syncedShots;
     if (target.treatment) liveTarget.treatment = target.treatment;
-    if (working.type === 'series' && target.summary) liveTarget.summary = target.summary;
+    if (isContinuitySeries(working)) {
+      if (target.summary) liveTarget.summary = target.summary;
+      liveTarget.endingHook = target.endingHook || '';
+      if (Array.isArray(target.openLoops)) liveTarget.openLoops = target.openLoops;
+      projectRef.series = structuredClone(working.series);
+      projectRef.glossary = structuredClone(working.glossary || []);
+    } else if (working.type === 'series' && target.summary) {
+      liveTarget.summary = target.summary;
+    }
     liveTarget.checkpoint = ck;
     projectRef.revision++;
     await persist(projectRef).catch(() => {});
@@ -619,10 +824,12 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     if (working.visualMode === 'ai-cinema' && imageAllowed) {
       const artDir = path.join(sourcePath, 'art');
       await mkdir(artDir, { recursive: true });
+      const { digest: styleDigest } = await getStyleDigest(style, 'visual');
+      const hasSeriesSheet = await stageSeriesCharacterSheet(working, artDir, style.key);
       setStage(job, 'agent', 44, 'กำลังใช้ AI Image Generator วาดภาพประกอบความละเอียดสูงทุกฉาก…', `AI Cinema 2.5D (${style.name} · ${syncedShots.length} ฉาก)`);
       const artReply = await runAntigravity(
         job, working, sourcePath,
-        makeAiCinemaArtPrompt(working, target, style, sourcePath, timeline),
+        makeAiCinemaArtPrompt(working, target, style, sourcePath, timeline, { styleDigest, hasSeriesSheet }),
         { timeoutMs: 10 * 60000, stallMs: 0, role: 'visual', expectedFile: 'art/manifest.json', checkComplete: hasCompleteOutput }
       ).catch(e => {
         if (job.cancelled) throw new Error('ยกเลิกงานแล้ว');
@@ -653,6 +860,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
       }
 
       if (artFiles.length) {
+        await persistSeriesCharacterSheet(working, artDir, style.key);
         const mapped = (timeline.shots || []).map((_, idx) => artFiles[idx] || artFiles[artFiles.length - 1]);
         setStage(job, 'agent', 60, 'ประกอบภาพ AI เป็นเอนจิน 2.5D Motion Cinema (กล้อง + ทรานซิชัน + ละอองแสง)…', `build_cinema25d: ${artFiles.length} artworks`);
         await writeCinema25dIndex(sourcePath, {
@@ -752,7 +960,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
   });
   target.checkpoint = null;
 
-  if (working.type === 'series' && !target.summary) {
+  if (isSeriesType(working.type) && !target.summary) {
     target.summary = (target.treatment || target.shots.map(s => s.title).join(' → ')).slice(0, 400);
   }
 
@@ -772,7 +980,7 @@ export async function startJob(project, styles, { kind = 'plan', message = '', e
   const style = findStyle(styles, project.style);
   if (!style) throw problem(400, 'เลือกสไตล์ภาพก่อนเริ่มงาน');
   const target = targetOf(project, episodeId);
-  const epId = project.type === 'series' ? target.id : '';
+  const epId = isSeriesType(project.type) ? target.id : '';
 
   if (kind === 'discuss' || kind === 'plan' || kind === 'chat' || kind === 'split-chapter') {
     const cleanMsg = text(message, 30000);
@@ -847,7 +1055,7 @@ export async function startJob(project, styles, { kind = 'plan', message = '', e
       job.metrics.totalMs = Date.now() - startedMs;
       const snap = snapshot(job);
       project.history = [snap, ...(project.history || [])].slice(0, 20);
-      if (project.type === 'series') {
+      if (isSeriesType(project.type)) {
         const ep = targetOf(project, epId);
         ep.history = [snap, ...(ep.history || [])].slice(0, 20);
       }

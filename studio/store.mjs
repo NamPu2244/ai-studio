@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const slug = /^[a-z0-9][a-z0-9-]{0,63}$/;
-export const profileTypes = new Set(['standalone', 'series']);
+export const profileTypes = new Set(['standalone', 'series', 'series-continuity']);
+export const isSeriesType = type => type === 'series' || type === 'series-continuity';
+export const isContinuitySeries = projectOrType => (typeof projectOrType === 'string' ? projectOrType : projectOrType?.type) === 'series-continuity';
 export const durationModes = new Set(['auto', 'fixed']);
 export const pacingModes = new Set(['snappy', 'balanced', 'cinematic']);
 export const captionStyles = new Set(['kinetic', 'clean']);
@@ -396,6 +398,22 @@ export function cleanGlossary(input) {
   return out;
 }
 
+export function cleanOpenLoops(input) {
+  if (!Array.isArray(input)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of input) {
+    const clean = text(item, 160);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 export function cleanCharacters(input) {
   if (!Array.isArray(input)) return [];
   return input.slice(0, 20).map(c => ({
@@ -403,6 +421,7 @@ export function cleanCharacters(input) {
     name: text(c?.name, 80) || 'ตัวละคร',
     role: text(c?.role, 80),
     appearance: text(c?.appearance, 500),
+    voice: isSynthVoiceId(c?.voice) ? c.voice : '',
     voiceNote: text(c?.voiceNote, 200),
   })).filter(c => c.name);
 }
@@ -415,6 +434,8 @@ export function makeEpisode(number = 1, input = {}) {
     number,
     title: text(input.title, 100) || ('ตอนที่ ' + number),
     summary: text(input.summary, 2000),
+    endingHook: text(input.endingHook, 500),
+    openLoops: cleanOpenLoops(input.openLoops),
     durationMode: mode,
     duration: Number.isFinite(dur) && dur >= 4 && dur <= 600 ? Math.round(dur * 100) / 100 : 25,
     treatment: text(input.treatment, 16000),
@@ -429,7 +450,7 @@ export function makeEpisode(number = 1, input = {}) {
 }
 
 export function targetOf(project, episodeId) {
-  if (project.type !== 'series') return project;
+  if (!isSeriesType(project.type)) return project;
   const id = episodeId || project.activeEpisodeId || project.episodes?.[0]?.id;
   const ep = project.episodes?.find(e => e.id === id) || project.episodes?.[0];
   if (!ep) throw problem(404, 'ไม่พบตอนนี้ในซีรีส์');
@@ -467,13 +488,15 @@ function normalizeProject(raw) {
       characters: cleanCharacters(p.series.characters),
     };
   }
-  if (p.type === 'series') {
+  if (isSeriesType(p.type)) {
     if (!Array.isArray(p.episodes) || !p.episodes.length) {
       p.episodes = [makeEpisode(1, { title: 'ตอนที่ 1', durationMode: p.durationMode, duration: p.duration || 25 })];
     } else {
       p.episodes = p.episodes.map((ep, i) => ({
         ...ep,
         number: Number(ep.number) || (i + 1),
+        endingHook: text(ep.endingHook, 500),
+        openLoops: cleanOpenLoops(ep.openLoops),
         durationMode: durationModes.has(ep.durationMode) ? ep.durationMode : (ep.output ? 'fixed' : 'auto'),
         shots: Array.isArray(ep.shots) ? ep.shots : [],
         messages: Array.isArray(ep.messages) ? ep.messages : [],
@@ -598,12 +621,12 @@ export async function createProject(input, styles = []) {
     premise: text(input?.series?.premise || input?.premise, 4000),
     characters: cleanCharacters(input?.series?.characters || input?.characters),
   };
-  const episodes = type === 'series'
+  const episodes = isSeriesType(type)
     ? [makeEpisode(1, { title: text(input?.firstEpisodeTitle, 100) || 'ตอนที่ 1', durationMode, duration })]
     : [];
   const project = normalizeProject({
     id: 'p-' + randomUUID().slice(0, 8),
-    title: text(input?.title, 100) || (type === 'series' ? 'ซีรีส์ใหม่' : 'คลิปสั้นใหม่'),
+    title: text(input?.title, 100) || (type === 'series-continuity' ? 'ซีรีส์ต่อเนื่องใหม่' : type === 'series' ? 'ซีรีส์ใหม่' : 'คลิปสั้นใหม่'),
     type,
     brief: text(input?.brief, 30000),
     treatment: '',
@@ -735,22 +758,36 @@ export function updateProject(project, input, styles) {
     bgmMode,
     captions: input.captions === undefined ? project.captions : Boolean(input.captions),
   };
+  if (input.glossary !== undefined) next.glossary = cleanGlossary(input.glossary);
+  if (input.series !== undefined) {
+    next.series = {
+      premise: text(input.series?.premise, 4000),
+      characters: cleanCharacters(input.series?.characters),
+    };
+  }
   if (input.shots !== undefined) {
     next.shots = cleanShots(input.shots);
   } else if (voice !== project.voice && isSynthVoiceId(voice)) {
     // When user switches main project voice (e.g. clone-him -> gemini-Orus),
     // automatically clear stale per-shot speaker overrides that matched the old default voice
-    // (or all shots if every spoken shot was uniformly locked to one legacy voice).
+    // (or all shots if every spoken shot was uniformly locked to one legacy voice),
+    // while preserving voices explicitly locked to Cast Bible characters in a series.
+    const lockedCharVoices = new Set(
+      isContinuitySeries(next)
+        ? (next.series?.characters || []).map(c => c.voice).filter(Boolean)
+        : []
+    );
     const syncList = shots => {
       if (!Array.isArray(shots) || !shots.length) return shots;
       const spoken = shots.filter(s => s.speaker !== 'none' && String(s.voice || s.say || '').trim());
       const nonEmpty = spoken.filter(s => s.speaker && s.speaker !== 'none');
-      // Only treat as legacy uniform lock when EVERY spoken shot has the same explicit speaker override
-      const uniformSingle = spoken.length > 0 && nonEmpty.length === spoken.length && new Set(nonEmpty.map(s => s.speaker)).size === 1
+      // Only treat as legacy uniform lock when EVERY spoken shot has the same non-character-locked speaker override
+      const candidateUniform = spoken.length > 0 && nonEmpty.length === spoken.length && new Set(nonEmpty.map(s => s.speaker)).size === 1
         ? nonEmpty[0].speaker
         : '';
+      const uniformSingle = candidateUniform && !lockedCharVoices.has(candidateUniform) ? candidateUniform : '';
       return shots.map(s => {
-        if (!s.speaker || s.speaker === 'none') return s;
+        if (!s.speaker || s.speaker === 'none' || lockedCharVoices.has(s.speaker)) return s;
         if (s.speaker === project.voice || (uniformSingle && s.speaker === uniformSingle)) {
           const copy = { ...s };
           delete copy.speaker;
@@ -760,18 +797,11 @@ export function updateProject(project, input, styles) {
       });
     };
     next.shots = syncList(next.shots);
-    if (next.type === 'series' && Array.isArray(next.episodes)) {
+    if (isSeriesType(next.type) && Array.isArray(next.episodes)) {
       next.episodes = next.episodes.map(ep => ({ ...ep, shots: syncList(ep.shots) }));
     }
   }
-  if (input.glossary !== undefined) next.glossary = cleanGlossary(input.glossary);
-  if (input.series !== undefined) {
-    next.series = {
-      premise: text(input.series?.premise, 4000),
-      characters: cleanCharacters(input.series?.characters),
-    };
-  }
-  if (project.type === 'series' && input.activeEpisodeId && project.episodes.some(e => e.id === input.activeEpisodeId)) {
+  if (isSeriesType(project.type) && input.activeEpisodeId && project.episodes.some(e => e.id === input.activeEpisodeId)) {
     next.activeEpisodeId = input.activeEpisodeId;
   }
   for (const role of ['narration', 'music']) {
@@ -784,12 +814,14 @@ export function updateProject(project, input, styles) {
 }
 
 export function addEpisode(project, input = {}) {
-  if (project.type !== 'series') throw problem(400, 'โปรไฟล์นี้ไม่ได้เป็นแบบซีรีส์รายตอน');
+  if (!isSeriesType(project.type)) throw problem(400, 'โปรไฟล์นี้ไม่ได้เป็นแบบซีรีส์รายตอน');
   if (project.episodes.length >= 50) throw problem(400, 'เพิ่มได้สูงสุด 50 ตอนต่อซีรีส์');
   const nextNum = project.episodes.reduce((m, e) => Math.max(m, Number(e.number) || 0), 0) + 1;
   const ep = makeEpisode(nextNum, {
     title: text(input.title, 100) || ('ตอนที่ ' + nextNum),
     summary: text(input.summary, 2000),
+    endingHook: input.endingHook,
+    openLoops: input.openLoops,
     durationMode: durationModes.has(input.durationMode) ? input.durationMode : (project.durationMode || 'auto'),
     duration: Number(input.duration) || project.duration || 25,
   });
@@ -803,7 +835,7 @@ export function addEpisode(project, input = {}) {
 }
 
 export function updateEpisode(project, epId, input = {}) {
-  if (project.type !== 'series') throw problem(400, 'โปรไฟล์นี้ไม่ได้เป็นแบบซีรีส์รายตอน');
+  if (!isSeriesType(project.type)) throw problem(400, 'โปรไฟล์นี้ไม่ได้เป็นแบบซีรีส์รายตอน');
   if (input.revision !== undefined && input.revision !== project.revision) {
     throw problem(409, 'โปรไฟล์มีการเปลี่ยนแปลง กรุณาโหลดใหม่');
   }
@@ -819,6 +851,8 @@ export function updateEpisode(project, epId, input = {}) {
     ...cur,
     title: text(input.title ?? cur.title, 100) || cur.title,
     summary: text(input.summary ?? cur.summary, 2000),
+    endingHook: input.endingHook !== undefined ? text(input.endingHook, 500) : (cur.endingHook || ''),
+    openLoops: input.openLoops !== undefined ? cleanOpenLoops(input.openLoops) : cleanOpenLoops(cur.openLoops),
     treatment: input.treatment !== undefined ? text(input.treatment, 16000) : (cur.treatment || ''),
     durationMode: mode,
     duration: Number.isFinite(dur) && dur >= 4 && dur <= 600 ? Math.round(dur * 100) / 100 : cur.duration,
@@ -831,7 +865,7 @@ export function updateEpisode(project, epId, input = {}) {
 }
 
 export function deleteEpisode(project, epId) {
-  if (project.type !== 'series') throw problem(400, 'โปรไฟล์นี้ไม่ได้เป็นแบบซีรีส์รายตอน');
+  if (!isSeriesType(project.type)) throw problem(400, 'โปรไฟล์นี้ไม่ได้เป็นแบบซีรีส์รายตอน');
   if (project.episodes.length <= 1) throw problem(400, 'ต้องมีอย่างน้อย 1 ตอนในซีรีส์');
   const episodes = project.episodes.filter(e => e.id !== epId);
   if (episodes.length === project.episodes.length) throw problem(404, 'ไม่พบตอนที่เลือก');

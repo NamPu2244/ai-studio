@@ -98,9 +98,11 @@ export async function api(url, options = {}) {
   return json;
 }
 
+export const isSeriesType = type => type === 'series' || type === 'series-continuity';
+export const isContinuitySeries = p => (typeof p === 'string' ? p : p?.type) === 'series-continuity';
 export const currentProfile = () => state.projects.find(p => p.id === state.activeId) || null;
-export const currentEpisode = p => (p?.type === 'series' ? (p.episodes.find(e => e.id === p.activeEpisodeId) || p.episodes[0]) : null);
-export const activeTarget = p => (p?.type === 'series' ? currentEpisode(p) : p);
+export const currentEpisode = p => (isSeriesType(p?.type) ? (p.episodes.find(e => e.id === p.activeEpisodeId) || p.episodes[0]) : null);
+export const activeTarget = p => (isSeriesType(p?.type) ? currentEpisode(p) : p);
 export const findStyle = key => state.styles.find(s => s.key === key) || state.styles[0];
 export const voiceInfo = id => state.voices.find(v => v.id === id) || { id, label: id, previewable: false };
 export const isRunning = p => p?.job?.status === 'running';

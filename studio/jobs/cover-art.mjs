@@ -5,7 +5,7 @@
  */
 import { mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { findStyle, problem, targetOf, text } from '../store.mjs';
+import { findStyle, isSeriesType, problem, targetOf, text } from '../store.mjs';
 import { getStyleDigest } from '../style-digest.mjs';
 import {
   applyPatchToUi, cleanCoverUi, COVER_RATIOS, coverDefaults, coverFolder, clipLookRefs, coverKey, isImageFile, makeCoverArtPrompt,
@@ -41,7 +41,7 @@ export async function startCoverArtJob(project, styles, { ratio = '16:9', artSty
   const { digest } = await getStyleDigest(style, 'visual');
 
   const job = {
-    id: shortId('cover'), projectId: project.id, kind: 'cover-art', episodeId: project.type === 'series' ? target.id : '',
+    id: shortId('cover'), projectId: project.id, kind: 'cover-art', episodeId: isSeriesType(project.type) ? target.id : '',
     status: 'running', stage: 'starting', progress: 8, shotIndex: null, shotNote: '',
     statusText: `กำลังเตรียมวาดภาพปก ${ratio} สไตล์ ${style.name}…`,
     log: [`วาดภาพปก ${ratio} · สไตล์ ${style.name}` + (cleanNote ? ' · ' + cleanNote : '')],

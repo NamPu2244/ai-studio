@@ -3,7 +3,7 @@
  * Extracted from studio/jobs.mjs to keep job orchestration focused and maintainable.
  */
 import path from 'node:path';
-import { ratios, styleFolder } from './store.mjs';
+import { isContinuitySeries, isSeriesType, ratios, styleFolder } from './store.mjs';
 
 export function estimateTokens(str) {
   const bytes = Buffer.byteLength(String(str || ''), 'utf8');
@@ -57,6 +57,119 @@ export function compactTimelineForPrompt(timeline) {
   };
 }
 
+export function buildSeriesMemory(project, target, { maxTotalChars = 3600, recentFullCount = 2 } = {}) {
+  const curNum = Number(target?.number) || 1;
+  const prior = (project.episodes || [])
+    .filter(e => e.id !== target?.id && (Number(e.number) || 0) < curNum)
+    .sort((a, b) => (Number(a.number) || 0) - (Number(b.number) || 0));
+
+  const lastIdx = prior.length - 1;
+  const kept = [];
+  let used = 0;
+  for (let i = lastIdx; i >= 0; i--) {
+    const ep = prior[i];
+    const isRecent = (lastIdx - i) < recentFullCount;
+    const isImmediatePrev = i === lastIdx;
+    const rawSummary = String(ep.summary || ep.treatment || '').trim();
+    let item;
+    if (isRecent) {
+      item = {
+        number: ep.number,
+        title: ep.title,
+        summary: rawSummary.slice(0, 600),
+      };
+      const hook = String(ep.endingHook || '').trim();
+      if (hook) item.endingHook = hook.slice(0, 280);
+      const loops = Array.isArray(ep.openLoops)
+        ? ep.openLoops.map(x => String(x || '').trim()).filter(Boolean).slice(0, 5)
+        : [];
+      if (loops.length) item.openLoops = loops;
+      if (isImmediatePrev && ep.shots?.length) {
+        const finalShot = ep.shots[ep.shots.length - 1];
+        if (finalShot) {
+          item.lastShot = {
+            title: String(finalShot.title || '').trim(),
+            visual: String(finalShot.visual || '').trim().slice(0, 260),
+            voice: String(finalShot.voice || '').trim().slice(0, 220),
+            ...(finalShot.speaker ? { speaker: finalShot.speaker } : {}),
+          };
+        }
+      }
+    } else {
+      item = {
+        number: ep.number,
+        title: ep.title,
+        summary: rawSummary.slice(0, 180),
+      };
+    }
+    const cost = JSON.stringify(item).length;
+    if (kept.length && used + cost > maxTotalChars) break;
+    kept.push(item);
+    used += cost;
+  }
+
+  const openLoops = [];
+  const seenLoops = new Set();
+  let latestActiveEp = null;
+  for (let i = lastIdx; i >= 0; i--) {
+    const ep = prior[i];
+    const hasContent = (Array.isArray(ep.openLoops) && ep.openLoops.length > 0)
+      || Boolean(String(ep.summary || ep.treatment || ep.endingHook || '').trim())
+      || Boolean(ep.shots?.length);
+    if (hasContent) {
+      latestActiveEp = ep;
+      break;
+    }
+  }
+  if (latestActiveEp && Array.isArray(latestActiveEp.openLoops)) {
+    for (const raw of latestActiveEp.openLoops) {
+      const clean = String(raw || '').trim().slice(0, 160);
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seenLoops.has(key)) continue;
+      seenLoops.add(key);
+      openLoops.push(clean);
+      if (openLoops.length >= 8) break;
+    }
+  }
+
+  const characters = (project.series?.characters || []).map(c => ({
+    name: c.name,
+    role: c.role || '',
+    appearance: c.appearance || '',
+    ...(c.voice ? { voice: c.voice } : {}),
+    ...(c.voiceNote ? { voiceNote: c.voiceNote } : {}),
+  }));
+
+  return {
+    premise: project.series?.premise || '',
+    characters,
+    previousEpisodes: kept.reverse(),
+    openLoops,
+  };
+}
+
+function seriesContinuityRules(project, target, context, { forPlan = false, forSplit = false } = {}) {
+  if (!isContinuitySeries(project)) return '';
+  const epNum = Number(target?.number) || 1;
+  const hasPrev = (context?.series?.previousEpisodes?.length || 0) > 0;
+  const lines = [forSplit ? `SERIES CONTINUITY RULES (STARTING AT EPISODE ${epNum}):` : `SERIES CONTINUITY RULES (EPISODE ${epNum}):`];
+  if (hasPrev) {
+    lines.push(forSplit
+      ? `- Open the first new episode (Episode ${epNum}) by bridging seamlessly from the previous episode's \`endingHook\` / \`lastShot\`, never contradict prior events, and resolve or advance active \`series.openLoops\`.`
+      : `- Open Episode ${epNum} by bridging seamlessly from the previous episode's \`endingHook\` / \`lastShot\`, never contradict prior events, and resolve or advance active \`series.openLoops\`.`);
+  }
+  lines.push('- Reuse every recurring character’s locked `appearance` from `series.characters`. Whenever a character has a locked `voice` ID in `series.characters`, assign that exact ID to `shot.speaker` whenever that character speaks.');
+  if (forSplit) {
+    lines.push('- For EVERY episode in `episodes[]`, return `endingHook` (the cliffhanger/bridge into the next episode) and `openLoops` (the complete remaining list of unresolved plot threads at the end of that episode — carry forward unresolved loops, add new ones, omit resolved ones, or `[]` if all resolved). Optionally assign locked `voice` IDs on `characters[]`.');
+  } else if (forPlan) {
+    lines.push(`- End Episode ${epNum} with a clear \`endingHook\` for Episode ${epNum + 1}, and return \`episodeSummary\`, \`endingHook\`, \`openLoops\` (the complete remaining list of unresolved plot threads at the end of Episode ${epNum} — carry forward unresolved loops, add new ones, omit resolved ones, or \`[]\` if all resolved), plus any newly introduced \`characters\` or \`glossary\` terms in your JSON output.`);
+  } else {
+    lines.push(`- Plan Episode ${epNum} to end with a clear \`endingHook\` that leads naturally into Episode ${epNum + 1}.`);
+  }
+  return lines.join('\n');
+}
+
 export function buildContext(project, target, style, { includeStoryboard = true } = {}) {
   const size = ratios[project.ratio][project.quality];
   const durationMode = target?.durationMode || project.durationMode || 'auto';
@@ -84,7 +197,15 @@ export function buildContext(project, target, style, { includeStoryboard = true 
   if (project.assets?.length) {
     context.assets = project.assets.map(a => ({ name: a.name, type: a.type, file: 'assets/' + a.file }));
   }
-  if (project.type === 'series') {
+  if (isContinuitySeries(project)) {
+    context.series = buildSeriesMemory(project, target);
+    context.currentEpisode = {
+      number: target.number,
+      title: target.title,
+      summary: target.summary || '',
+      ...(target.endingHook ? { endingHook: target.endingHook } : {}),
+    };
+  } else if (isSeriesType(project.type)) {
     const curNum = Number(target.number) || 1;
     context.series = {
       premise: project.series?.premise || '',
@@ -165,6 +286,7 @@ export function makePlanPrompt(project, target, style, dir, { styleDigest = '' }
     'Project Context JSON:\n' + JSON.stringify(context),
     'User Chat History (latest message is the concept or storyboard revision request):\n' + JSON.stringify(chatHistory),
     'STORYBOARD PACING & CRAFT RULES:',
+    seriesContinuityRules(project, target, context, { forPlan: true }),
     pacingRule,
     ratioRule,
     autoExpandNote,
@@ -178,7 +300,16 @@ export function makePlanPrompt(project, target, style, dir, { styleDigest = '' }
 }
 
 export function makeSplitChapterPrompt(project, target, style, dir, { styleDigest = '' } = {}) {
-  const context = buildContext(project, target, style, { includeStoryboard: false });
+  const isContinuity = isContinuitySeries(project);
+  let contextTarget = target;
+  if (isContinuity) {
+    const maxEpNum = (project.episodes || []).reduce((m, e) => Math.max(m, Number(e.number) || 0), 0);
+    const canReuseActive = !target?.shots?.length && !target?.output && (Number(target?.number) || 0) >= maxEpNum;
+    contextTarget = canReuseActive
+      ? target
+      : { ...target, id: '__next__', number: maxEpNum + 1, title: 'ตอนที่ ' + (maxEpNum + 1), summary: '', endingHook: '' };
+  }
+  const context = buildContext(project, contextTarget, style, { includeStoryboard: false });
   const chatHistory = compactChatHistory(target.messages, { maxItems: 4, maxTotalChars: 32000, latestMaxChars: 30000, olderItemMaxChars: 360 });
   const isThai = /ไทย|thai|th/i.test(String(project.language || 'ไทย'));
   const isVertical = project.ratio === '9:16';
@@ -190,22 +321,29 @@ export function makeSplitChapterPrompt(project, target, style, dir, { styleDiges
       ? '- Style Grammar Digest (skip reading STYLE.md):\n' + styleDigest
       : '- Read ONLY ' + path.join(styleFolder(style), 'STYLE.md') + ' once (quickly) so every shot fits this style’s visual grammar.',
     '- Your job: take the full novel chapter / long story from the user’s latest message and split it into 2–6 gripping, tightly paced Series Episodes (typically 3–5 EPs for a full chapter), each 45–70 seconds (7–11 shots), WITHOUT skipping any major scene, joke, character introduction, or ending cliffhanger!',
-    '- Extract EVERY recurring named character into `characters[]` (with concrete visual `appearance` — hair, height, outfit, colors — and `voiceNote`, e.g. Him/She tone) so visual continuity stays locked across all EPs.',
+    isContinuity
+      ? '- Extract EVERY recurring named character into `characters[]` (with concrete visual `appearance` — hair, height, outfit, colors — optional locked `voice` ID when known, and `voiceNote`, e.g. Him/She tone) so visual and voice continuity stay locked across all EPs.'
+      : '- Extract EVERY recurring named character into `characters[]` (with concrete visual `appearance` — hair, height, outfit, colors — and `voiceNote`, e.g. Him/She tone) so visual continuity stays locked across all EPs.',
     '- Extract any foreign/fantasy proper names or special terms into `glossary[]` (e.g. `{from:"Arcanos", to:"อาคานอส"}`, `{from:"Sevan", to:"เซวาน"}`) so Thai TTS pronounces them cleanly.',
-    '- End EVERY episode on a punchy comedic beat, reveal, or cliffhanger hook that makes the viewer eager for the next EP.',
+    isContinuity
+      ? '- End EVERY episode on a punchy comedic beat, reveal, or cliffhanger hook (`endingHook`) and track remaining unresolved plot threads (`openLoops`) so the viewer stays eager for the next EP.'
+      : '- End EVERY episode on a punchy comedic beat, reveal, or cliffhanger hook that makes the viewer eager for the next EP.',
+    isContinuity ? seriesContinuityRules(project, contextTarget, context, { forSplit: true }) : '',
     isVertical
       ? '- Aspect ratio is 9:16 VERTICAL: design vertical-friendly framing and concise subtitles (16-24 chars).'
       : '- Aspect ratio is ' + project.ratio + ': vary camera angles across every shot.',
     isThai
       ? 'กฎบทพากย์ภาษาไทย:\n' +
         '- เขียนช่อง `voice` เป็นภาษาพูดไทยธรรมชาติ ลื่นหู คงเอกลักษณ์มุกตลก/อารมณ์ของต้นฉบับ (ไม่แปลทื่อ)\n' +
-        '- ปกติให้เว้นว่าง `speaker: ""` เพื่อใช้เสียงพากย์หลักของโปรไฟล์ และใส่ `"clone-him"` / `"clone-she"` เฉพาะฉากที่สลับเสียงตัวละครที่ 2 พร้อมใส่ `say` หากต้องการกำหนดคำอ่านเฉพาะ\n' +
+        (isContinuity
+          ? '- ถ้าตัวละครที่พูดมี `voice` ID ล็อกไว้ใน `series.characters` ให้ใส่รหัสนั้นใน `shot.speaker` ทุกฉากที่ตัวละครนั้นพูด (ปกติให้เว้นว่าง `speaker: ""` เพื่อใช้เสียงพากย์หลักของโปรไฟล์ และใส่ `"clone-him"` / `"clone-she"` หรือเสียงอื่นเมื่อสลับตัวละคร พร้อมใส่ `say` หากต้องการกำหนดคำอ่านเฉพาะ)\n'
+          : '- ปกติให้เว้นว่าง `speaker: ""` เพื่อใช้เสียงพากย์หลักของโปรไฟล์ และใส่ `"clone-him"` / `"clone-she"` เฉพาะฉากที่สลับเสียงตัวละครที่ 2 พร้อมใส่ `say` หากต้องการกำหนดคำอ่านเฉพาะ\n') +
         '- คำนวณเวลาต่อฉากให้พอดีเสียงพูด (ไม่ต่ำกว่า `จำนวนตัวอักษรไทย/11 + 0.8` วินาที และฉากสุดท้าย +1.4 วินาที)'
       : `Write natural spoken narration in ${project.language} for every shot.`,
     'Project Context JSON:\n' + JSON.stringify(context),
     'User Chapter / Story Input:\n' + JSON.stringify(chatHistory),
     'Return the complete, valid JSON object matching the required schema directly in your final response (do NOT duplicate it via write_file — Lemo Studio saves your structured JSON output automatically!).',
-  ].join('\n\n');
+  ].filter(Boolean).join('\n\n');
 }
 
 export function makeVisualPrompt(project, target, style, dir, timeline, { isRevision, imageAllowed, engineFiles = [], engineApiDigest = '', vendorLibs = [], hasCastRig = false, styleMd = '', styleDigest = '' }) {
@@ -276,9 +414,11 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
 
   const castHint = hasCastRig
     ? '- SERIES VISUAL CONTINUITY: Shared character rig/palette from previous episodes is staged at `./cast.js`. Import or reuse its exact character proportions, colors, and props so characters look identical across episodes!'
-    : project.type === 'series'
-      ? '- SERIES VISUAL CONTINUITY: Keep character colors, proportions, and design constants cleanly grouped at the top of the script so future episodes can stay visually consistent.'
-      : '';
+    : isContinuitySeries(project)
+      ? `- SERIES VISUAL CONTINUITY: Write shared recurring character colors, proportions, and sprite/draw builders into \`./cast.js\` inside \`${dir}\` and import \`./cast.js\` from \`index.html\`/\`art.js\` so Episodes 2+ reuse the exact same character rig!`
+      : isSeriesType(project.type)
+        ? '- SERIES VISUAL CONTINUITY: Keep character colors, proportions, and design constants cleanly grouped at the top of the script so future episodes can stay visually consistent.'
+        : '';
 
   const captionRule = project.captions !== false
     ? ((project.captionStyle || 'kinetic') === 'kinetic'
@@ -333,7 +473,7 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
   ].filter(Boolean).join('\n\n');
 }
 
-export function makeAiCinemaArtPrompt(project, target, style, dir, timeline) {
+export function makeAiCinemaArtPrompt(project, target, style, dir, timeline, { styleDigest = '', hasSeriesSheet = false } = {}) {
   const artDir = path.join(dir, 'art');
   const manifestPath = path.join(artDir, 'manifest.json');
   const isStickman = style.slug === 'stick-explainer' || project.lookPreset === 'vibrant-toon';
@@ -345,7 +485,13 @@ export function makeAiCinemaArtPrompt(project, target, style, dir, timeline) {
 
   const styleDirection = isStickman
     ? 'Stylized 2D Stickman Cartoon Characters inside Detailed 3D Pixar-grade Environments: every character has a large round white head, thick crisp black ink outlines, simple expressive cartoon face with black oval eyes, slender stick-figure body/limbs, distinct role-specific hoodie/outfit/accessories. ALL-STICKMAN RULE: every character in the world MUST be a 2D thick-outlined stickman (NEVER realistic humans or 3D humans). Only environments/props use rich 3D cinematic lighting, soft cel shading, vibrant colors, and shallow depth of field.'
-    : `Match the visual identity of "${style.name}" (${style.category}) — read ${path.join(styleFolder(style), 'STYLE.md')} briefly for palette, lighting, texture, and artistic medium, rendered as rich full-bleed cinematic illustrations.`;
+    : styleDigest
+      ? `Match the visual identity of "${style.name}" (${style.category}) rendered as rich full-bleed cinematic illustrations:\n${styleDigest}`
+      : `Match the visual identity of "${style.name}" (${style.category}) — read ${path.join(styleFolder(style), 'STYLE.md')} briefly for palette, lighting, texture, and artistic medium, rendered as rich full-bleed cinematic illustrations.`;
+
+  const sheetStep = hasSeriesSheet
+    ? `  1. SERIES CHARACTER SHEET ALREADY STAGED: \`art/character_sheet.png\` (${path.join(artDir, 'character_sheet.png')}) is ALREADY staged from previous episodes of this series — DO NOT regenerate \`character_sheet.png\`; instead reuse \`./art/character_sheet.png\` directly as the locked reference for every shot!`
+    : `  1. First generate 1 Character & Style Reference Sheet at ${path.join(artDir, 'character_sheet.png')} (${ratioDesc}) locking the exact characters and art style below.`;
 
   const chars = (project.series?.characters || []).length
     ? project.series.characters.map((c, i) => `- CHAR_${i + 1} (${c.name}): ${c.appearance || 'Consistent signature look'}`).join('\n')
@@ -359,7 +505,7 @@ export function makeAiCinemaArtPrompt(project, target, style, dir, timeline) {
     'HEADLESS LEMO STUDIO 2.5D AI CINEMA ART DIRECTOR — FAST IMAGE-ONLY MODE:',
     '- Do NOT ask questions. Do NOT write index.html. Do NOT run shell commands. Lemo Studio automatically compiles your generated images into a smooth 30fps 2.5D animated film with camera moves, whip-pan transitions, parallax particles, Thai kinetic captions, and cinema audio.',
     `- Your ONLY job is to generate consistent high-resolution scene artwork using your built-in \`image-generator\` subagent and save every file into ${artDir}:`,
-    `  1. First generate 1 Character & Style Reference Sheet at ${path.join(artDir, 'character_sheet.png')} (${ratioDesc}) locking the exact characters and art style below.`,
+    sheetStep,
     `  2. Next generate ALL ${(timeline.shots || []).length} shot keyframes (${ratioDesc}) using the exact file paths below — you may invoke \`image-generator\` subagents in parallel (2–3 at a time) referencing character_sheet.png so characters, outfits, lighting, and palette stay 100% consistent across every shot!`,
     '  3. CRITICAL ART RULES: Full-bleed cinematic framing, active mid-motion poses (never stiff staring at camera), ZERO embedded text, ZERO subtitles, ZERO speech bubbles, ZERO watermarks, ZERO grid borders.',
     `  4. Copy/verify every generated image exists at its exact target path inside ${artDir}, then write ${manifestPath} containing valid JSON: {"characterSheet":"./art/character_sheet.png","shots":["./art/shot_01.png", ...]} and STOP IMMEDIATELY.`,
@@ -385,6 +531,7 @@ export function makeDiscussPrompt(project, target, style, { styleDigest = '' } =
       ? '- ตอบเป็นภาษาไทยที่เป็นกันเอง กระชับ อ่านง่าย เว้นบรรทัดแบ่งข้อชัดเจน (ห้ามใช้สัญลักษณ์ ### หรือ ---) เหมือนผู้กำกับคู่ใจนั่งคุยด้วยกัน: ช่วยคิดพล็อต หามุกเปิดคลิป (Hook) แนะนำฉาก/ไบโอม หรือปรับบทพูดให้เฉียบขึ้น แล้วปิดท้ายสั้นๆ ว่าถ้าโอเคแล้วกดปุ่ม "ยืนยันแนวนี้ → วางสตอรีบอร์ดเลย" ด้านล่างได้ทันที หรือพิมพ์บอกให้ปรับแก้ต่อได้เลย'
       : `- Reply naturally, concisely, and creatively in ${project.language} as the user's film director collaborator with clean short paragraphs (no raw ### headings).`,
     styleDigest ? 'Selected Style Digest:\n' + styleDigest : '',
+    seriesContinuityRules(project, target, context, { forPlan: false }),
     'Current Project State:\n' + JSON.stringify(context),
     'Conversation History (reply directly to the latest user message):\n' + JSON.stringify(chatHistory),
   ].filter(Boolean).join('\n\n');

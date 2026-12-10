@@ -13,10 +13,13 @@ import {
   friendlyJobSub,
   friendlyJobTitle,
   ic,
+  isContinuitySeries,
   isRunning,
+  isSeriesType,
   speakerOptionsHtml,
   state,
   tagBarHtml,
+  voiceOptionsGrouped,
   voiceSelectHtml,
   voiceStylePresetsList,
 } from './state.js';
@@ -97,6 +100,30 @@ export function glossaryRowHtml(g = { from: '', to: '' }) {
     '<button type="button" class="icon-btn xs" data-action="del-glossary-row" title="ลบ">' + ic('trash') + '</button></div>';
 }
 
+function charVoiceOptionsHtml(selected = '') {
+  const synthList = state.voices.filter(v => v.id !== 'upload' && v.id !== 'none');
+  const unlisted = selected && !synthList.some(v => v.id === selected)
+    ? '<option value="' + esc(selected) + '" selected>' + esc(selected) + ' (เสียงที่ล็อกไว้)</option>'
+    : '';
+  return '<option value=""' + (!selected ? ' selected' : '') + '>ใช้เสียงหลักของโปรไฟล์</option>' +
+    unlisted +
+    voiceOptionsGrouped(synthList, selected);
+}
+
+export function castRowHtml(ch = { id: '', name: '', role: 'ตัวรอง', appearance: '', voice: '', voiceNote: '' }, { withVoiceLock = false } = {}) {
+  const voiceField = withVoiceLock
+    ? '<div class="row-2"><label class="field">เสียงพากย์ประจำตัว (ล็อกทุก EP)<select name="cvoiceid">' +
+      charVoiceOptionsHtml(ch.voice || '') + '</select></label>' +
+      '<label class="field">โทนเสียง / นิสัยการพูด<input name="cvoice" value="' + esc(ch.voiceNote || '') + '" placeholder="เช่น สุขุม ช้าๆ หรือ สดใส พูดไว"></label></div>'
+    : '<label class="field">โทนเสียง / นิสัยการพูด (เช่น เสียง Him สุขุม / เสียง She สดใส)<input name="cvoice" value="' + esc(ch.voiceNote || '') + '"></label>';
+  return '<div class="item-card cast-row" data-char-id="' + esc(ch.id || '') + '"><div class="item-row"><strong style="font-size:13px">ข้อมูลตัวละคร</strong>' +
+    '<button type="button" class="icon-btn xs" data-action="del-cast-row" title="ลบตัวละครนี้">' + ic('trash') + '</button></div>' +
+    '<div class="row-2"><label class="field">ชื่อตัวละคร<input name="cname" value="' + esc(ch.name || '') + '"></label>' +
+    '<label class="field">บทบาท<input name="crole" value="' + esc(ch.role || '') + '"></label></div>' +
+    '<label class="field">ลักษณะ / ชุด / โทนสี (คงที่ทุก EP)<input name="capp" value="' + esc(ch.appearance || '') + '"></label>' +
+    voiceField + '</div>';
+}
+
 function fmtSec(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return '0.0s';
   return (ms / 1000).toFixed(1) + 's';
@@ -149,7 +176,7 @@ export function openReviseShotModal(p, target, shotIdx) {
   const stills = target?.output?.stills || [];
   const stillFile = stills[shotIdx] || '';
   const stillVer = target?.output?.job || target?.source?.job || '';
-  const stillQ = [p.type === 'series' && target ? 'ep=' + encodeURIComponent(target.id) : '', stillVer ? 'v=' + encodeURIComponent(stillVer) : ''].filter(Boolean).join('&');
+  const stillQ = [isSeriesType(p.type) && target ? 'ep=' + encodeURIComponent(target.id) : '', stillVer ? 'v=' + encodeURIComponent(stillVer) : ''].filter(Boolean).join('&');
   openModal('แก้ภาพเฉพาะฉากที่ ' + (shotIdx + 1) + ' · ' + sh.title,
     '<form data-form="submit-revise-shot" data-shot-idx="' + shotIdx + '" style="display:flex;flex-direction:column;gap:12px">' +
     (stillFile ? '<img style="width:100%;max-height:240px;object-fit:contain;border-radius:12px;background:#070a12" src="/api/projects/' + esc(p.id) + '/stills/' + esc(stillFile) + (stillQ ? '?' + stillQ : '') + '" alt="">' : '') +
@@ -281,7 +308,7 @@ export function openCoverModal(p) {
   const refocus = focused?.dataset.coverField ? '[data-cover-field="' + focused.dataset.coverField + '"]'
     : focused?.dataset.action ? '[data-action="' + focused.dataset.action + '"]' + (focused.dataset.value ? '[data-value="' + CSS.escape(focused.dataset.value) + '"]' : '') : '';
 
-  openModal('ทำปกคลิป' + (p.type === 'series' ? ' · EP ' + String(target.number).padStart(2, '0') : '') + ' · ' + (p.type === 'series' ? target.title : p.title),
+  openModal('ทำปกคลิป' + (isSeriesType(p.type) ? ' · EP ' + String(target.number).padStart(2, '0') : '') + ' · ' + (isSeriesType(p.type) ? target.title : p.title),
     (running ? '<div class="cover-job" role="status"><div class="cover-job-top"><strong data-live-title>' + esc(friendlyJobTitle(p.job)) + '</strong>' +
       '<span><span data-live-pct>' + pct + '%</span> · <span class="elapsed-pill" data-live-elapsed>' + formatElapsed(p.job.startedAt) + '</span></span></div>' +
       '<progress data-live-progress value="' + pct + '" max="100"></progress>' +
@@ -328,7 +355,7 @@ export function openExpand(kind) {
     if (stageVid) stageVid.pause();
     const s = findStyle(p.style);
     const out = target?.output;
-    const epParam = p.type === 'series' && target ? 'ep=' + encodeURIComponent(target.id) + '&' : '';
+    const epParam = isSeriesType(p.type) && target ? 'ep=' + encodeURIComponent(target.id) + '&' : '';
     const src = out ? '/api/projects/' + encodeURIComponent(p.id) + '/export/film.mp4?' + epParam + 'v=' + encodeURIComponent(out.job) : s?.demo;
     if (!src) return;
     const track = out?.captions && !out?.burnedCaptions
@@ -582,17 +609,12 @@ export function openExpand(kind) {
 
   if (kind === 'cast' && p) {
     const chars = p.series?.characters || [];
+    const withVoiceLock = isContinuitySeries(p);
     openModal('ตัวละคร & โลกของซีรีส์',
       '<form data-form="save-cast" style="display:flex;flex-direction:column;gap:14px">' +
       '<label class="field">โลกของเรื่อง / ธีมหลัก<textarea name="premise" rows="3">' + esc(p.series?.premise || '') + '</textarea></label>' +
       '<div id="cast-rows" class="item-list">' +
-      (chars.length ? chars : [{ id: '', name: '', role: 'ตัวเอก', appearance: '', voiceNote: '' }]).map(ch =>
-        '<div class="item-card cast-row" data-char-id="' + esc(ch.id || '') + '"><div class="item-row"><strong style="font-size:13px">ข้อมูลตัวละคร</strong>' +
-        '<button type="button" class="icon-btn xs" data-action="del-cast-row" title="ลบตัวละครนี้">' + ic('trash') + '</button></div>' +
-        '<div class="row-2"><label class="field">ชื่อตัวละคร<input name="cname" value="' + esc(ch.name) + '"></label>' +
-        '<label class="field">บทบาท<input name="crole" value="' + esc(ch.role) + '"></label></div>' +
-        '<label class="field">ลักษณะ / ชุด / โทนสี (คงที่ทุก EP)<input name="capp" value="' + esc(ch.appearance) + '"></label>' +
-        '<label class="field">โทนเสียง / นิสัยการพูด (เช่น เสียง Him สุขุม / เสียง She สดใส)<input name="cvoice" value="' + esc(ch.voiceNote || '') + '"></label></div>').join('') +
+      (chars.length ? chars : [{ id: '', name: '', role: 'ตัวเอก', appearance: '', voice: '', voiceNote: '' }]).map(ch => castRowHtml(ch, { withVoiceLock })).join('') +
       '</div>' +
       '<div><button type="button" class="btn sm" data-action="add-cast-row">' + ic('plus') + ' เพิ่มตัวละคร</button></div>' +
       '<div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-action="close-modal">ปิด</button>' +
@@ -600,7 +622,8 @@ export function openExpand(kind) {
     return;
   }
 
-  if (kind === 'episodes' && p && p.type === 'series') {
+  if (kind === 'episodes' && p && isSeriesType(p.type)) {
+    const withEndingHook = isContinuitySeries(p);
     openModal('จัดการตอนทั้งหมด (' + p.episodes.length + ' ตอน)',
       '<div class="item-list">' + p.episodes.map(ep =>
         '<form class="item-card" data-form="save-episode" data-ep-id="' + esc(ep.id) + '">' +
@@ -611,6 +634,7 @@ export function openExpand(kind) {
         '</div></div>' +
         '<div class="row-2"><label class="field">ชื่อตอน<input name="title" value="' + esc(ep.title) + '"></label>' +
         '<label class="field">สรุปย่อตอนนี้ (เชื่อมต่อไปตอนถัดไป)<input name="summary" value="' + esc(ep.summary || '') + '" placeholder="สรุปเหตุการณ์สำคัญในตอนนี้…"></label></div>' +
+        (withEndingHook ? '<label class="field">ปมค้าง / จุดส่งต่อตอนต่อไป (Ending Hook)<input name="endingHook" maxlength="500" value="' + esc(ep.endingHook || '') + '" placeholder="เช่น เผชิญหน้าบอสปริศนาก่อนตัดจบ…"></label>' : '') +
         '</form>').join('') +
       '</div><div style="display:flex;justify-content:space-between;margin-top:6px">' +
       '<button type="button" class="btn soft" data-action="add-ep-close">' + ic('plus') + ' เพิ่มตอนใหม่</button>' +
@@ -620,7 +644,7 @@ export function openExpand(kind) {
 
   if (kind === 'logs' && p) {
     const job = p.job;
-    const hist = (p.type === 'series' ? target?.history : p.history) || [];
+    const hist = (isSeriesType(p.type) ? target?.history : p.history) || [];
     openModal('บันทึกการทำงาน · Telemetry & ประวัติล่าสุด',
       (job ? '<div class="item-row" style="margin-bottom:8px"><span class="pill ' + (job.status === 'failed' ? 'err' : job.status === 'completed' ? 'ok' : 'warn') + '">' + esc(job.statusText || job.status) + '</span>' +
         '<small style="color:var(--muted)">' + esc(new Date(job.startedAt).toLocaleString('th-TH')) + (job.status === 'running' ? ' · <span data-live-elapsed>' + formatElapsed(job.startedAt) + '</span>' : '') + '</small></div>' +

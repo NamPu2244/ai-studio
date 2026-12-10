@@ -1,9 +1,9 @@
 /**
  * Style Engine Staging, Source Recovery, Modular File Verification & Unified Single-Browser Pre-Flight QA.
  */
-import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { films, projectDir, root, styleFolder } from '../store.mjs';
+import { films, isContinuitySeries, isSeriesType, projectDir, root, styleFolder } from '../store.mjs';
 import { extractEngineApiDigest, getStyleDigest } from '../style-digest.mjs';
 import { log, run, setStage, venvPython } from './runner.mjs';
 import { round2 } from './voice.mjs';
@@ -66,13 +66,16 @@ export async function stageStyleEngine(job, style, sourcePath) {
 
   const targetEngine = path.join(sourcePath, 'engine');
   if (hasEngineDir) {
-    await cp(engineDir, targetEngine, { recursive: true });
+    await cp(engineDir, targetEngine, { recursive: true, preserveTimestamps: true });
   } else if (rootEngineList && hasDemoDir) {
     await mkdir(targetEngine, { recursive: true });
     for (const fname of rootEngineList) {
       const src = path.join(demoDir, fname);
-      if (await lstat(src).then(s => s.isFile()).catch(() => false)) {
-        await copyFile(src, path.join(targetEngine, fname));
+      const srcStat = await lstat(src).catch(() => null);
+      if (srcStat?.isFile()) {
+        const dest = path.join(targetEngine, fname);
+        await copyFile(src, dest);
+        await utimes(dest, srcStat.atime, srcStat.mtime).catch(() => {});
       }
     }
   } else {
@@ -82,7 +85,7 @@ export async function stageStyleEngine(job, style, sourcePath) {
   const allRel = await listFilesRecursive(targetEngine);
   const jsFiles = allRel.filter(f => /\.(js|mjs|glsl|frag|vert|json)$/i.test(f)).sort().map(f => './engine/' + f);
   const skipFiles = style.slug === 'hd-2d' ? ['chars.js', 'forest_art.js'] : [];
-  const engineApiDigest = await extractEngineApiDigest(sourcePath, jsFiles, { skipFiles });
+  const engineApiDigest = await extractEngineApiDigest(sourcePath, jsFiles, { skipFiles, cacheNamespace: style.key });
   if (jsFiles.length) log(job, 'เตรียมเอนจินสไตล์พร้อมใช้งาน: ' + jsFiles.join(', '));
   return { files: jsFiles, styleMd, styleDigest, engineApiDigest };
 }
@@ -123,7 +126,7 @@ export async function stagePreviousSource(project, prevSourceJob, dir, { prevSty
 }
 
 export async function stageSeriesCastRig(project, dir, styleKey = '') {
-  if (project.type !== 'series') return false;
+  if (!isSeriesType(project.type)) return false;
   const castFile = path.join(projectDir(project.id), 'cast.js');
   const info = await lstat(castFile).catch(() => null);
   if (!info?.isFile()) return false;
@@ -136,12 +139,47 @@ export async function stageSeriesCastRig(project, dir, styleKey = '') {
 }
 
 export async function persistSeriesCastRig(project, sourceDir, styleKey = '') {
-  if (project.type !== 'series') return;
+  if (!isSeriesType(project.type)) return;
   const srcCast = path.join(sourceDir, 'cast.js');
   const info = await lstat(srcCast).catch(() => null);
   if (info?.isFile()) {
     await copyFile(srcCast, path.join(projectDir(project.id), 'cast.js')).catch(() => {});
     if (styleKey) await writeFile(path.join(projectDir(project.id), 'cast.style'), String(styleKey)).catch(() => {});
+  }
+}
+
+function seriesSheetStyleMarker(project, styleKey = '') {
+  const base = String(styleKey || '').trim();
+  if (!base) return '';
+  const isStickman = base === 'stick-explainer' || base.endsWith('-stick-explainer') || project?.lookPreset === 'vibrant-toon';
+  return `${base}:${isStickman ? 'stickman' : 'style'}`;
+}
+
+export async function stageSeriesCharacterSheet(project, artDir, styleKey = '') {
+  if (!isContinuitySeries(project)) return false;
+  const sheetFile = path.join(projectDir(project.id), 'character_sheet.png');
+  const info = await lstat(sheetFile).catch(() => null);
+  if (!info?.isFile() || info.size <= 1000) return false;
+  const expectedStyle = seriesSheetStyleMarker(project, styleKey);
+  if (expectedStyle) {
+    const savedStyle = await readFile(path.join(projectDir(project.id), 'character_sheet.style'), 'utf8').then(s => s.trim()).catch(() => '');
+    if (!savedStyle || savedStyle !== expectedStyle) return false;
+  }
+  await mkdir(artDir, { recursive: true });
+  await copyFile(sheetFile, path.join(artDir, 'character_sheet.png'));
+  return true;
+}
+
+export async function persistSeriesCharacterSheet(project, artDir, styleKey = '') {
+  if (!isContinuitySeries(project)) return;
+  const srcSheet = path.join(artDir, 'character_sheet.png');
+  const info = await lstat(srcSheet).catch(() => null);
+  if (info?.isFile() && info.size > 1000) {
+    await copyFile(srcSheet, path.join(projectDir(project.id), 'character_sheet.png')).catch(() => {});
+    const styleMarkerFile = path.join(projectDir(project.id), 'character_sheet.style');
+    const marker = seriesSheetStyleMarker(project, styleKey);
+    if (marker) await writeFile(styleMarkerFile, marker).catch(() => {});
+    else await rm(styleMarkerFile, { force: true }).catch(() => {});
   }
 }
 

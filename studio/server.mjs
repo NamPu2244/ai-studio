@@ -11,7 +11,7 @@ import { active, cancel, connection, ensureVoicePreview, previewShotVoice, snaps
 import { coverChat, startCoverArtJob } from './jobs/cover-art.mjs';
 import { closeCoverBrowser, cleanComp, cleanCoverUi, coverDefaults, coverFolder, coverFontKey, coverKey, exportCoverPng, pickArt, readCovers, removeCoverArt, writeCovers, COVER_LAYOUTS, COVER_RATIOS } from './cover.mjs';
 import { buildFlowPack, FLOW_STYLE_LOCKS } from '../core/flow/flow_pack.mjs';
-import { addEpisode, allVoices, catalog, createProject, DEFAULT_GEMINI_TTS_MODEL, deleteEpisode, deleteProject, findStyle, formats, geminiVoices, musicPalettes, persist, problem, projectDir, projects, readProject, readStudioSettings, readVoiceProfiles, root, saveStudioSettings, saveVoiceProfiles, seed, slug, styleFolder, targetOf, text, updateEpisode, updateProject, voiceStylePresets } from './store.mjs';
+import { addEpisode, allVoices, catalog, createProject, DEFAULT_GEMINI_TTS_MODEL, deleteEpisode, deleteProject, findStyle, formats, geminiVoices, isSeriesType, musicPalettes, persist, problem, projectDir, projects, readProject, readStudioSettings, readVoiceProfiles, root, saveStudioSettings, saveVoiceProfiles, seed, slug, styleFolder, targetOf, text, updateEpisode, updateProject, voiceStylePresets } from './store.mjs';
 
 const publicDir = path.join(root, 'studio', 'public');
 const fontsDir = path.join(root, 'core', 'fonts');
@@ -915,7 +915,7 @@ async function route(req, res) {
     const epId = url.searchParams.get('ep') || '';
     const target = targetOf(project, epId);
     const key = coverKey(project, target);
-    const epQ = project.type === 'series' ? '?ep=' + encodeURIComponent(target.id) : '';
+    const epQ = isSeriesType(project.type) ? '?ep=' + encodeURIComponent(target.id) : '';
     const artUrl = a => '/api/projects/' + project.id + '/covers/' + encodeURIComponent(a.file) + epQ;
     const styleList = await styles();
     if (!extra && read) {
@@ -968,7 +968,7 @@ async function route(req, res) {
         ...cleanComp(q.has('comp') ? safeJson(q.get('comp')) : (state.ui.comp?.[ratio] || {})),
       };
       const out = await exportCoverPng('http://' + host + ':' + port, spec, scale);
-      const label = (project.type === 'series' ? project.title + '-EP' + target.number : project.title).replace(/[\\/]/g, '-');
+      const label = (isSeriesType(project.type) ? project.title + '-EP' + target.number : project.title).replace(/[\\/]/g, '-');
       const headersOut = { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'X-Cover-Size': out.width + 'x' + out.height };
       if (q.has('download')) headersOut['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(label + '-cover-' + ratio.replace(':', 'x') + '-' + out.width + 'x' + out.height + '.png');
       res.writeHead(200, { ...headersOut, 'Content-Length': out.png.length });
@@ -984,7 +984,7 @@ async function route(req, res) {
     const target = targetOf(project, epId);
     if (!target.output || !slug.test(target.output.job) || !Object.hasOwn(allowed, extra)) throw problem(404, 'ยังไม่มีไฟล์ส่งออก');
     const base = path.join(projectDir(action), 'runs', target.output.job, 'export');
-    const label = project.type === 'series' ? `${project.title}-EP${target.number}` : project.title;
+    const label = isSeriesType(project.type) ? `${project.title}-EP${target.number}` : project.title;
     const filename = label.replace(/[\\/]/g, '-') + path.extname(extra);
     return serveFile(req, res, base, extra, allowed[extra], { download: url.searchParams.has('download') ? filename : '' });
   }

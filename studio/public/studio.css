@@ -106,6 +106,7 @@ button:disabled, input:disabled, textarea:disabled, select:disabled { opacity: 0
 }
 .pill.ok { background: var(--accent-soft); border-color: #bfeede; color: var(--accent-dark); }
 .pill.series { background: var(--series-soft); border-color: #c7d2fe; color: var(--series); }
+.pill.continuity { background: linear-gradient(135deg, #ecfdf5, #eef2ff); border-color: #6ee7b7; color: #0f766e; }
 .pill.warn { background: var(--warn-soft); border-color: #fde68a; color: var(--warn); }
 .pill.err { background: var(--danger-soft); border-color: #fecaca; color: var(--danger); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
@@ -171,12 +172,12 @@ button:disabled, input:disabled, textarea:disabled, select:disabled { opacity: 0
 .profile-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; }
 
 /* Create Profile Wizard */
-.wizard-wrap { max-width: 660px; margin: 0 auto; padding: 28px 24px 64px; }
+.wizard-wrap { max-width: 780px; margin: 0 auto; padding: 28px 24px 64px; }
 .wizard-card {
   background: var(--surface); border: 1px solid var(--border); border-radius: 26px;
   box-shadow: var(--shadow); padding: 28px 30px; display: flex; flex-direction: column; gap: 22px;
 }
-.type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.type-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .type-option {
   text-align: left; padding: 18px 20px; border-radius: 18px;
   border: 2px solid var(--border); background: var(--surface-soft);
@@ -185,6 +186,7 @@ button:disabled, input:disabled, textarea:disabled, select:disabled { opacity: 0
 .type-option:hover { border-color: var(--border-strong); background: var(--surface); }
 .type-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-ring); }
 .type-option.series-opt[aria-pressed="true"] { border-color: var(--series); background: var(--series-soft); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.16); }
+.type-option.continuity-opt[aria-pressed="true"] { border-color: #0d9488; background: linear-gradient(135deg, #ecfdf5, #eef2ff); box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.2); }
 .type-option strong { font-family: var(--font-display); font-size: 16px; display: flex; align-items: center; gap: 8px; }
 .type-option span { font-size: 13px; color: var(--ink-2); }
 

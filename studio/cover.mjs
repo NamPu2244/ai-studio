@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { copyFile, lstat, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { atomicJson, problem, projectDir, slug, styleFolder, text } from './store.mjs';
+import { atomicJson, isSeriesType, problem, projectDir, slug, styleFolder, text } from './store.mjs';
 
 export const COVER_RATIOS = ['16:9', '9:16'];
 /** Output width in px per scale label. The base cover is 1280x720 (or 720x1280); deviceScaleFactor does the rest. */
@@ -22,7 +22,7 @@ export const COVER_SCALES = {
 export const COVER_BASE = { '16:9': { w: 1280, h: 720 }, '9:16': { w: 720, h: 1280 } };
 export const COVER_LAYOUTS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
 
-export const coverKey = (project, target) => (project.type === 'series' ? target.id : 'main');
+export const coverKey = (project, target) => (isSeriesType(project.type) ? target.id : 'main');
 export const coverFolder = (projectId, key) => path.join(projectDir(projectId), 'covers', key);
 
 const emptyState = () => ({ art: [], ui: {}, chat: [] });
@@ -63,7 +63,7 @@ export function coverDefaults(project, target) {
   const treat = String(target.treatment || project.treatment || '').replace(/\s+/g, ' ').trim();
   const lead = treat.split(/\s[—–-]\s|[\n。]/)[0].trim();
   const fromTreatment = lead && lead.length <= 48 ? lead : '';
-  const isSeries = project.type === 'series';
+  const isSeries = isSeriesType(project.type);
   return {
     title: fromTreatment || (isSeries ? target.title : project.title) || project.title || '',
     kicker: isSeries ? 'EP ' + String(target.number).padStart(2, '0') : '',
@@ -101,7 +101,7 @@ const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); 
  * treatment), not from rendered frames, so the cover is a fresh illustration that still looks like the same cast.
  */
 export function makeCoverArtPrompt({ project, target, style, styleDigest, ratio, outPath, note = '', variant = 1, refs = [], clipLook = false }) {
-  const isSeries = project.type === 'series';
+  const isSeries = isSeriesType(project.type);
   const shots = (target.shots || []).slice(0, 8);
   const cast = (project.series?.characters || []);
   const castBlock = cast.length
@@ -326,7 +326,7 @@ export function makeCoverChatPrompt({ project, target, ratio, current, history, 
     'HEADLESS LEMO STUDIO COVER COMPOSITION CHAT. SINGLE JSON REPLY MODE.',
     '- Do NOT run shell commands, do NOT read or write files, do NOT generate images, do NOT ask questions. Reply with the JSON object only.',
     CHAT_GUIDE,
-    `FILM: "${clip((project.type === 'series' ? target.title : project.title) || '', 80)}" (${clip(target.treatment || project.treatment || '', 240)})`,
+    `FILM: "${clip((isSeriesType(project.type) ? target.title : project.title) || '', 80)}" (${clip(target.treatment || project.treatment || '', 240)})`,
     `The user is looking at the ${ratio} cover. CURRENT STATE:\n` + JSON.stringify(current || {}),
     hist ? 'RECENT CHAT:\n' + hist : '',
     'USER MESSAGE:\n' + clip(message, 800),

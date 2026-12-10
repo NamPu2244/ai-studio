@@ -4,7 +4,7 @@
  * compact, high-signal visual digests (~800 B for planners, ~2.6 KB for visual builders),
  * eliminating redundant `read_file STYLE.md` tool round-trips and saving 75-90% style tokens.
  */
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { styleFolder } from './store.mjs';
 
@@ -44,14 +44,21 @@ export function parseJsExports(code, maxItems = 24) {
   return sigs;
 }
 
-export async function extractEngineApiDigest(sourceDir, relFiles = [], { skipFiles = [] } = {}) {
+export async function extractEngineApiDigest(sourceDir, relFiles = [], { skipFiles = [], cacheNamespace = '' } = {}) {
   const skipSet = new Set(skipFiles);
   const jsFiles = (relFiles || []).filter(f => /\.(js|mjs)$/i.test(f) && !skipSet.has(path.basename(f)));
   if (!jsFiles.length) return '';
-  const cacheKey = `${sourceDir}:${jsFiles.join(',')}`;
+  const targetFiles = jsFiles.slice(0, 10);
+  const stamps = await Promise.all(targetFiles.map(async rel => {
+    const full = path.join(sourceDir, rel.replace(/^\.\//, ''));
+    const st = await stat(full).catch(() => null);
+    return st?.isFile() ? `${rel}@${Math.round(st.mtimeMs)}:${st.size}` : `${rel}@missing`;
+  }));
+  const ns = String(cacheNamespace || '').trim();
+  const cacheKey = `${ns || sourceDir}:${stamps.join(',')}`;
   if (engineDigestCache.has(cacheKey)) return engineDigestCache.get(cacheKey);
   const lines = [];
-  for (const rel of jsFiles.slice(0, 10)) {
+  for (const rel of targetFiles) {
     const full = path.join(sourceDir, rel.replace(/^\.\//, ''));
     const code = await readFile(full, 'utf8').catch(() => '');
     if (!code) continue;
@@ -61,7 +68,13 @@ export async function extractEngineApiDigest(sourceDir, relFiles = [], { skipFil
     }
   }
   const digest = lines.join('\n').slice(0, 1800);
-  if (digest) engineDigestCache.set(cacheKey, digest);
+  if (digest) {
+    if (engineDigestCache.size >= 100) {
+      const oldest = engineDigestCache.keys().next().value;
+      if (oldest !== undefined) engineDigestCache.delete(oldest);
+    }
+    engineDigestCache.set(cacheKey, digest);
+  }
   return digest;
 }
 

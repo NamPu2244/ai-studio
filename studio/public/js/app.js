@@ -13,7 +13,9 @@ import {
   findStyle,
   formatElapsed,
   ic,
+  isContinuitySeries,
   isRunning,
+  isSeriesType,
   notify,
   playMusicPreview,
   playShotVoicePreview,
@@ -29,6 +31,7 @@ import {
 } from './state.js';
 import { createProfileView, hubView, topbar, workspaceView } from './views.js';
 import {
+  castRowHtml,
   coverArt,
   glossaryRowHtml,
   metricsSummaryHtml,
@@ -207,7 +210,7 @@ async function saveShots(shots, reRender = true) {
   const task = saveQueue.then(async () => {
     const p = currentProfile();
     if (!p) return;
-    if (p.type === 'series') {
+    if (isSeriesType(p.type)) {
       const ep = currentEpisode(p);
       const updated = await api('/api/projects/' + p.id + '/episodes/' + ep.id, { method: 'PUT', data: { shots } });
       upsertProfile(updated);
@@ -319,7 +322,7 @@ function flushCoverUi() {
 
 async function loadCover(p, target) {
   await flushCoverUi();
-  const id = { pid: p.id, epId: p.type === 'series' ? target.id : '' };
+  const id = { pid: p.id, epId: isSeriesType(p.type) ? target.id : '' };
   const prev = state.cover?.pid === id.pid && state.cover.epId === id.epId ? state.cover : null;
   const data = await api(coverUrl(id));
   const text = k => (typeof data.ui[k] === 'string' ? data.ui[k] : data.defaults[k]);
@@ -443,7 +446,7 @@ async function handleAction(name, value, el) {
     state.activeId = value;
     state.chatDraft = '';
     const opened = state.projects.find(x => x.id === value);
-    if (opened && opened.type !== 'series' && state.chatMode === 'split-chapter') state.chatMode = 'plan';
+    if (opened && !isSeriesType(opened.type) && state.chatMode === 'split-chapter') state.chatMode = 'plan';
     state.view = 'workspace';
     render();
   } else if (name === 'delete-profile') {
@@ -507,7 +510,7 @@ async function handleAction(name, value, el) {
     const p = currentProfile();
     const target = activeTarget(p);
     if (!p || !target) return;
-    const epQ = p.type === 'series' ? '?ep=' + encodeURIComponent(target.id) : '';
+    const epQ = isSeriesType(p.type) ? '?ep=' + encodeURIComponent(target.id) : '';
     const data = await api('/api/projects/' + p.id + '/timeline' + epQ);
     liveTimeline = data.timeline;
     stopLivePlayback();
@@ -598,7 +601,7 @@ async function handleAction(name, value, el) {
     await launchJob({
       kind: 'retake-voice',
       shotIndex: idx,
-      episodeId: p.type === 'series' ? target.id : '',
+      episodeId: isSeriesType(p.type) ? target.id : '',
     });
     notify('กำลังอัดเสียงพากย์ใหม่เฉพาะฉากที่ ' + (idx + 1) + '…');
   } else if (name === 'preview-voice') {
@@ -610,7 +613,7 @@ async function handleAction(name, value, el) {
     const target = activeTarget(p);
     if (!p || !value) return;
     const stillVer = target?.output?.job || target?.source?.job || '';
-    const stillQ = [p.type === 'series' && target ? 'ep=' + encodeURIComponent(target.id) : '', stillVer ? 'v=' + encodeURIComponent(stillVer) : ''].filter(Boolean).join('&');
+    const stillQ = [isSeriesType(p.type) && target ? 'ep=' + encodeURIComponent(target.id) : '', stillVer ? 'v=' + encodeURIComponent(stillVer) : ''].filter(Boolean).join('&');
     openModal('เฟรมตัวอย่าง (' + value + ')',
       '<img style="width:100%;border-radius:14px;background:#000" src="/api/projects/' + esc(p.id) + '/stills/' + esc(value) + (stillQ ? '?' + stillQ : '') + '" alt="">', true, 'still');
   } else if (name === 'preview-style-demo') {
@@ -694,19 +697,19 @@ async function handleAction(name, value, el) {
     await launchJob({
       kind: 'plan',
       message: 'ยืนยันแนวทางที่คุยกับผู้กำกับล่าสุดนี้เลย ช่วยวางสตอรีบอร์ดครบทุกฉากตามที่สรุปไว้ครับ',
-      episodeId: p.type === 'series' ? target.id : '',
+      episodeId: isSeriesType(p.type) ? target.id : '',
       allowImage: true,
     });
   } else if (name === 'produce-video') {
     const p = currentProfile();
     const target = activeTarget(p);
     if (!target?.shots?.length) return notify('กรุณาวางสตอรีบอร์ดหรือเพิ่มฉากก่อนสร้างวิดีโอ', true);
-    await launchJob({ kind: 'produce', episodeId: p.type === 'series' ? target.id : '', allowImage: true });
+    await launchJob({ kind: 'produce', episodeId: isSeriesType(p.type) ? target.id : '', allowImage: true });
   } else if (name === 'resume-job') {
     const p = currentProfile();
     const target = activeTarget(p);
     if (!target?.shots?.length) return notify('ยังไม่มีฉากในสตอรีบอร์ด', true);
-    await launchJob({ kind: 'resume', episodeId: p.type === 'series' ? target.id : '', allowImage: true });
+    await launchJob({ kind: 'resume', episodeId: isSeriesType(p.type) ? target.id : '', allowImage: true });
   } else if (name === 'select-ep' || name === 'select-ep-close') {
     await saveProfilePatch({ activeEpisodeId: value });
     state.chatDraft = '';
@@ -728,7 +731,7 @@ async function handleAction(name, value, el) {
   } else if (name === 'rerender') {
     const p = currentProfile();
     const target = activeTarget(p);
-    await launchJob({ kind: 'rerender', episodeId: p.type === 'series' ? target.id : '' });
+    await launchJob({ kind: 'rerender', episodeId: isSeriesType(p.type) ? target.id : '' });
   } else if (name === 'cancel-job') {
     const p = currentProfile();
     p.job = await api('/api/projects/' + p.id + '/jobs/active', { method: 'DELETE' });
@@ -744,16 +747,7 @@ async function handleAction(name, value, el) {
     openExpand(reopen);
     render();
   } else if (name === 'add-cast-row') {
-    const wrap = document.querySelector('#cast-rows');
-    if (wrap) {
-      wrap.insertAdjacentHTML('beforeend',
-        '<div class="item-card cast-row" data-char-id=""><div class="item-row"><strong style="font-size:13px">ข้อมูลตัวละคร</strong>' +
-        '<button type="button" class="icon-btn xs" data-action="del-cast-row" title="ลบตัวละครนี้">' + ic('trash') + '</button></div>' +
-        '<div class="row-2"><label class="field">ชื่อตัวละคร<input name="cname"></label>' +
-        '<label class="field">บทบาท<input name="crole" value="ตัวรอง"></label></div>' +
-        '<label class="field">ลักษณะ / ชุด / โทนสี (คงที่ทุก EP)<input name="capp"></label>' +
-        '<label class="field">โทนเสียง / นิสัยการพูด<input name="cvoice"></label></div>');
-    }
+    document.querySelector('#cast-rows')?.insertAdjacentHTML('beforeend', castRowHtml(undefined, { withVoiceLock: isContinuitySeries(currentProfile()) }));
   } else if (name === 'del-cast-row') {
     el.closest('.cast-row')?.remove();
   } else if (name === 'add-glossary-row') {
@@ -839,7 +833,7 @@ async function handleAction(name, value, el) {
       method: 'POST',
       data: {
         fileName: value,
-        episodeId: p.type === 'series' ? target.id : '',
+        episodeId: isSeriesType(p.type) ? target.id : '',
         shotIndex: isMaster ? -1 : Number(tgt),
         setAsMasterStoryboard: isMaster,
       },
@@ -907,7 +901,7 @@ async function handleAction(name, value, el) {
     if (!promptText) {
       const res = await api('/api/projects/' + p.id + '/flow-pack', {
         method: 'POST',
-        data: { episodeId: p.type === 'series' ? target.id : '', flowStyle: state.flowStylePick, onlyVideo: false, applyPrompts: true },
+        data: { episodeId: isSeriesType(p.type) ? target.id : '', flowStyle: state.flowStylePick, onlyVideo: false, applyPrompts: true },
       });
       if (res.project) upsertProfile(res.project);
       state.flowPack = res.pack;
@@ -1122,7 +1116,7 @@ document.addEventListener('change', async e => {
         ? { durationMode: 'fixed', duration: Number(activeTarget(p)?.duration) || 25 }
         : { durationMode: 'fixed', duration: Number(val) };
     try {
-      if (p.type === 'series') {
+      if (isSeriesType(p.type)) {
         const ep = currentEpisode(p);
         const updated = await api('/api/projects/' + p.id + '/episodes/' + ep.id, { method: 'PUT', data: patch });
         upsertProfile(updated);
@@ -1137,7 +1131,7 @@ document.addEventListener('change', async e => {
     const dur = Math.max(4, Math.min(600, Number(el.value) || 25));
     const p = currentProfile();
     try {
-      if (p.type === 'series') {
+      if (isSeriesType(p.type)) {
         const ep = currentEpisode(p);
         const updated = await api('/api/projects/' + p.id + '/episodes/' + ep.id, { method: 'PUT', data: { durationMode: 'fixed', duration: dur } });
         upsertProfile(updated);
@@ -1197,7 +1191,9 @@ document.addEventListener('submit', async e => {
       const p = currentProfile();
       const name = String(new FormData(form).get('name') || '').trim();
       if (!name || !p) return;
-      const chars = [...(p.series?.characters || []), { name, role: 'ตัวละคร', appearance: '', voiceNote: '' }];
+      const charObj = { name, role: 'ตัวละคร', appearance: '', voiceNote: '' };
+      if (isContinuitySeries(p)) charObj.voice = '';
+      const chars = [...(p.series?.characters || []), charObj];
       await saveProfilePatch({ series: { premise: p.series?.premise || '', characters: chars } });
       notify('เพิ่มตัวละคร "' + name + '" แล้ว');
     } else if (kind === 'chat') {
@@ -1206,11 +1202,11 @@ document.addEventListener('submit', async e => {
       const msg = state.chatDraft.trim();
       if (!msg) return;
       state.chatDraft = '';
-      const effectiveMode = (p.type !== 'series' && state.chatMode === 'split-chapter') ? 'plan' : state.chatMode;
+      const effectiveMode = (!isSeriesType(p.type) && state.chatMode === 'split-chapter') ? 'plan' : state.chatMode;
       await launchJob({
         kind: effectiveMode,
         message: msg,
-        episodeId: p.type === 'series' ? target.id : '',
+        episodeId: isSeriesType(p.type) ? target.id : '',
         allowImage: true,
       });
     } else if (kind === 'save-audio') {
@@ -1295,7 +1291,7 @@ document.addEventListener('submit', async e => {
       state.flowStylePick = flowStyle;
       const res = await api('/api/projects/' + p.id + '/flow-pack', {
         method: 'POST',
-        data: { episodeId: p.type === 'series' ? target.id : '', flowStyle, onlyVideo: !allShots, applyPrompts: true },
+        data: { episodeId: isSeriesType(p.type) ? target.id : '', flowStyle, onlyVideo: !allShots, applyPrompts: true },
       });
       if (res.project) upsertProfile(res.project);
       state.flowPack = res.pack;
@@ -1316,7 +1312,7 @@ document.addEventListener('submit', async e => {
       notify('กำลังหั่นแผ่น Master Storyboard ลงทุกฉาก…');
       const res = await api('/api/projects/' + p.id + '/slice-storyboard', {
         method: 'POST',
-        data: { episodeId: p.type === 'series' ? target.id : '', assetId, cols, rows },
+        data: { episodeId: isSeriesType(p.type) ? target.id : '', assetId, cols, rows },
       });
       if (res.project) upsertProfile(res.project);
       dialog.close();
@@ -1366,7 +1362,7 @@ document.addEventListener('submit', async e => {
         pacing: String(fd.get('pacing') || 'balanced'),
         glossary,
       });
-      if (p.type === 'series') {
+      if (isSeriesType(p.type)) {
         const ep = currentEpisode(p);
         const tr = String(fd.get('treatment') || '');
         if (ep && tr !== (ep.treatment || '')) {
@@ -1381,9 +1377,11 @@ document.addEventListener('submit', async e => {
       const p = currentProfile();
       const epId = form.dataset.epId;
       const fd = new FormData(form);
+      const data = { title: fd.get('title'), summary: fd.get('summary') };
+      if (fd.has('endingHook')) data.endingHook = fd.get('endingHook');
       const updated = await api('/api/projects/' + p.id + '/episodes/' + epId, {
         method: 'PUT',
-        data: { title: fd.get('title'), summary: fd.get('summary') },
+        data,
       });
       upsertProfile(updated);
       render();
@@ -1397,6 +1395,8 @@ document.addEventListener('submit', async e => {
           appearance: String(row.querySelector('[name="capp"]').value || ''),
           voiceNote: String(row.querySelector('[name="cvoice"]')?.value || ''),
         };
+        const voiceSel = row.querySelector('[name="cvoiceid"]');
+        if (voiceSel) c.voice = String(voiceSel.value || '');
         if (row.dataset.charId) c.id = row.dataset.charId;
         return c;
       }).filter(c => c.name.trim());
@@ -1415,7 +1415,7 @@ document.addEventListener('submit', async e => {
         kind: 'revise-shot',
         shotIndex: shotIdx,
         note,
-        episodeId: p.type === 'series' ? target.id : '',
+        episodeId: isSeriesType(p.type) ? target.id : '',
       });
       notify('กำลังซ่อมภาพเฉพาะฉากที่ ' + (shotIdx + 1) + '…');
     } else if (kind === 'save-model') {

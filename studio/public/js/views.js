@@ -3,7 +3,8 @@
  */
 import {
   activeTarget, currentEpisode, currentProfile, esc, estimateShotPace, findStyle,
-  formatBubbleHtml, formatElapsed, friendlyJobSub, friendlyJobTitle, ic, isRunning,
+  formatBubbleHtml, formatElapsed, friendlyJobSub, friendlyJobTitle, ic,
+  isContinuitySeries, isRunning, isSeriesType,
   progressStepsHtml, speakerOptionsHtml, state, tagBarHtml, totalShotSeconds,
   voiceInfo, voiceSelectHtml, voiceStylePresetsList,
 } from './state.js';
@@ -13,7 +14,7 @@ export function topbar() {
   const p = currentProfile();
   const target = activeTarget(p);
   const running = state.view === 'workspace' && isRunning(p);
-  const epQuery = p?.type === 'series' && target ? '?ep=' + encodeURIComponent(target.id) : '';
+  const epQuery = isSeriesType(p?.type) && target ? '?ep=' + encodeURIComponent(target.id) : '';
 
   const statusPill = running
     ? '<button type="button" class="pill ok" data-action="expand" data-value="logs" title="คลิกเพื่อดูการทำงานสด"><span class="dot pulse"></span> กำลังสร้าง · <span data-live-elapsed>' + formatElapsed(p.job.startedAt) + '</span></button>'
@@ -25,7 +26,7 @@ export function topbar() {
       '<button type="button" class="btn ghost sm" data-action="go-hub">' + ic('back') + ' โปรไฟล์</button>' +
       '<span class="workspace-title">' + esc(p.title) + '</span>' +
       '<button type="button" class="icon-btn xs" data-action="expand" data-value="settings" title="ตั้งค่าโปรไฟล์ ชื่อ ภาษา และคำอ่าน"' + (running ? ' disabled' : '') + '>' + ic('settings') + '</button>' +
-      '<span class="pill ' + (p.type === 'series' ? 'series' : 'ok') + '">' + (p.type === 'series' ? 'ซีรีส์รายตอน' : 'คลิปสั้นจบในตัว') + '</span>' +
+      '<span class="pill ' + (isContinuitySeries(p) ? 'continuity' : isSeriesType(p.type) ? 'series' : 'ok') + '">' + (isContinuitySeries(p) ? 'ซีรีส์ต่อเนื่อง AI' : isSeriesType(p.type) ? 'ซีรีส์รายตอน' : 'คลิปสั้นจบในตัว') + '</span>' +
       '</div><div class="topbar-right">' +
       (target?.output ? '<a class="btn soft sm' + (running ? ' is-disabled' : '') + '" href="/api/projects/' + esc(p.id) + '/export/film.mp4' + epQuery + (epQuery ? '&' : '?') + 'download"' + (running ? ' tabindex="-1" aria-disabled="true"' : '') + '>' + ic('download') + ' ดาวน์โหลด MP4</a>' : '') +
       (target?.output ? '<button type="button" class="btn soft sm" data-action="download-cover" title="ดาวน์โหลดปกเป็น PNG ตามที่ตั้งไว้ล่าสุด (ถ้ายังไม่มีภาพปกจะเปิดหน้าทำปก)"' + (running ? ' disabled' : '') + '>' + ic('download') + ' ดาวน์โหลดปก</button>' : '') +
@@ -40,7 +41,7 @@ export function topbar() {
 }
 
 function hubExcerpt(p, fallback) {
-  const raw = (p.type === 'series' ? (p.series?.premise || p.episodes?.[0]?.treatment || p.brief) : (p.treatment || p.brief)) || fallback || '';
+  const raw = (isSeriesType(p.type) ? (p.series?.premise || p.episodes?.[0]?.treatment || p.brief) : (p.treatment || p.brief)) || fallback || '';
   const clean = String(raw).replace(/[…\.—–\-_=]{4,}/g, ' ').replace(/\s+/g, ' ').trim();
   if (!clean) return 'พร้อมเริ่มวางสตอรีบอร์ดและสร้างคลิป';
   return clean.length > 130 ? clean.slice(0, 130).trim() + '…' : clean;
@@ -51,13 +52,13 @@ export function hubView() {
     const s = findStyle(p.style);
     const v = voiceInfo(p.voice);
     const running = isRunning(p);
-    const readyCount = p.type === 'series' ? p.episodes.filter(e => e.output).length : (p.output ? 1 : 0);
+    const readyCount = isSeriesType(p.type) ? p.episodes.filter(e => e.output).length : (p.output ? 1 : 0);
     const desc = hubExcerpt(p, s?.name);
     return '<article class="profile-card">' +
       '<div class="profile-cover" role="button" tabindex="0" data-action="open-profile" data-value="' + esc(p.id) + '">' +
       (s?.poster ? '<img src="' + esc(s.poster) + '" alt="" loading="lazy">' : '') +
-      '<span class="profile-cover-badge pill ' + (running ? 'warn' : p.type === 'series' ? 'series' : 'ok') + '">' +
-      (running ? '<span class="dot pulse"></span> กำลังสร้างงาน…' : p.type === 'series' ? 'ซีรีส์ · ' + p.episodes.length + ' ตอน' : 'คลิปสั้นจบในตัว') + '</span>' +
+      '<span class="profile-cover-badge pill ' + (running ? 'warn' : isContinuitySeries(p) ? 'continuity' : isSeriesType(p.type) ? 'series' : 'ok') + '">' +
+      (running ? '<span class="dot pulse"></span> กำลังสร้างงาน…' : isContinuitySeries(p) ? 'ซีรีส์ต่อเนื่อง · ' + p.episodes.length + ' ตอน' : isSeriesType(p.type) ? 'ซีรีส์ · ' + p.episodes.length + ' ตอน' : 'คลิปสั้นจบในตัว') + '</span>' +
       '<button type="button" class="icon-btn profile-cover-del" data-action="delete-profile" data-value="' + esc(p.id) + '" title="ลบโปรไฟล์"' + (running ? ' disabled' : '') + '>' + ic('trash') + '</button>' +
       '</div><div class="profile-body" role="button" tabindex="0" data-action="open-profile" data-value="' + esc(p.id) + '">' +
       '<h3 title="' + esc(p.title) + '">' + esc(p.title) + '</h3>' +
@@ -65,7 +66,7 @@ export function hubView() {
       '<div class="profile-meta">' +
       '<span class="pill">' + esc(s?.name || p.style) + '</span>' +
       '<span class="pill">' + esc(p.ratio) + '</span>' +
-      (readyCount ? '<span class="pill ok">มีวิดีโอแล้ว' + (p.type === 'series' ? ' ' + readyCount + ' ตอน' : '') + '</span>' : '<span class="pill">' + esc(v.label.split(' ')[0]) + '</span>') +
+      (readyCount ? '<span class="pill ok">มีวิดีโอแล้ว' + (isSeriesType(p.type) ? ' ' + readyCount + ' ตอน' : '') + '</span>' : '<span class="pill">' + esc(v.label.split(' ')[0]) + '</span>') +
       '</div></div></article>';
   }).join('');
 
@@ -80,7 +81,7 @@ export function hubView() {
 
 export function createProfileView() {
   const w = state.wizard;
-  const isSeries = w.type === 'series';
+  const isSeries = isSeriesType(w.type);
   const preset = w.preset || 'hd-2d';
   const presets = [
     ['hd-2d', '2.5D Pixel Art (HD-2D 3D แท้)', 'ฉาก 3D จิ๋ว + Tilt-Shift + Bloom + พิกเซลสไปรต์ · ฟรี 100%'],
@@ -92,10 +93,12 @@ export function createProfileView() {
     '<div><h1 style="font-size:24px;margin-bottom:4px">สร้างโปรไฟล์ใหม่</h1>' +
     '<p style="color:var(--ink-2)">เลือกแนวคลิปและตั้งชื่อเรื่อง ระบบจะตั้งค่าโทนสี สไตล์ และเสียงพากย์ให้พร้อมทำงานทันที</p></div>' +
     '<div><p class="field" style="margin-bottom:8px">1. รูปแบบโปรเจกต์</p><div class="type-grid">' +
-    '<button type="button" class="type-option" data-action="wiz-type" data-value="standalone" aria-pressed="' + (!isSeries) + '">' +
+    '<button type="button" class="type-option" data-action="wiz-type" data-value="standalone" aria-pressed="' + (w.type === 'standalone') + '">' +
     '<strong>' + ic('film') + ' คลิปสั้นจบในตัว</strong><span>คลิปเดียวจบ เช่น เล่าเรื่อง, สารคดี, Reels/TikTok หรืออนิเมชันสั้น</span></button>' +
-    '<button type="button" class="type-option series-opt" data-action="wiz-type" data-value="series" aria-pressed="' + isSeries + '">' +
+    '<button type="button" class="type-option series-opt" data-action="wiz-type" data-value="series" aria-pressed="' + (w.type === 'series') + '">' +
     '<strong>' + ic('layers') + ' การ์ตูน / ซีรีส์รายตอน (EP)</strong><span>แบ่งตอน EP 01, EP 02… พร้อมระบบล็อกตัวละครต่อเนื่อง</span></button>' +
+    '<button type="button" class="type-option continuity-opt" data-action="wiz-type" data-value="series-continuity" aria-pressed="' + (w.type === 'series-continuity') + '">' +
+    '<strong>' + ic('spark') + ' ซีรีส์ต่อเนื่อง (AI Memory)</strong><span>ความจำข้ามตอนอัตโนมัติ (Hook/ปมค้าง/ฉากจบ) + ล็อกเสียงตัวละคร + แชร์ชีตภาพทุก EP</span></button>' +
     '</div></div>' +
     '<div><p class="field" style="margin-bottom:8px">2. แนวคลิปหลัก (เปลี่ยนทีหลังได้ตลอด)</p><div class="preset-grid">' +
     presets.map(([id, title, sub]) =>
@@ -132,8 +135,8 @@ function episodesBlock(p, running) {
 function videoStageBlock(p, target, running) {
   const s = findStyle(p.style);
   const out = target?.output;
-  const epParam = p.type === 'series' && target ? 'ep=' + encodeURIComponent(target.id) + '&' : '';
-  const stageTitle = p.type === 'series' ? 'วิดีโอ · EP ' + String(target.number).padStart(2, '0') + ' ' + target.title : 'วิดีโอที่สร้าง';
+  const epParam = isSeriesType(p.type) && target ? 'ep=' + encodeURIComponent(target.id) + '&' : '';
+  const stageTitle = isSeriesType(p.type) ? 'วิดีโอ · EP ' + String(target.number).padStart(2, '0') + ' ' + target.title : 'วิดีโอที่สร้าง';
   const ratioClass = 'ratio-' + p.ratio.replace(':', '-');
   const durMode = target?.durationMode || p.durationMode || 'auto';
   const curDur = target?.duration || p.duration || 25;
@@ -285,7 +288,7 @@ function storyboardBlock(p, target, running) {
                 ? '<span class="pill ' + (clipObj ? 'ok' : 'warn') + '" style="font-size:10.5px;padding:1px 7px">' + (clipObj ? 'ภาพนิ่ง' : 'รอภาพ') + '</span>'
                 : '';
           const stillVer = target?.output?.job || target?.source?.job || '';
-          const stillQuery = [p.type === 'series' && target ? 'ep=' + encodeURIComponent(target.id) : '', stillVer ? 'v=' + encodeURIComponent(stillVer) : ''].filter(Boolean).join('&');
+          const stillQuery = [isSeriesType(p.type) && target ? 'ep=' + encodeURIComponent(target.id) : '', stillVer ? 'v=' + encodeURIComponent(stillVer) : ''].filter(Boolean).join('&');
           const thumbHtml = clipObj && clipObj.type?.startsWith('image/')
             ? '<img class="sb-still-thumb" src="/api/projects/' + esc(p.id) + '/assets/' + esc(clipObj.id) + '" alt="ฉาก ' + (i + 1) + '">'
             : (stillFile ? '<img class="sb-still-thumb" src="/api/projects/' + esc(p.id) + '/stills/' + esc(stillFile) + (stillQuery ? '?' + stillQuery : '') + '" data-action="preview-still" data-value="' + esc(stillFile) + '" alt="ฉาก ' + (i + 1) + '" title="คลิกดูเฟรมตัวอย่างฉาก ' + (i + 1) + '">' : '');
@@ -436,7 +439,7 @@ function styleBlock(p, running) {
 function castBlock(p, running) {
   const chars = p.series?.characters || [];
   return '<section class="block interactive"><div class="block-head"><div class="block-title"><span class="block-icon indigo">' + ic('users') +
-    '</span><div><h2>ตัวละคร &amp; โลกเรื่อง</h2><small>ใช้ต่อเนื่องทุก EP</small></div></div>' +
+    '</span><div><h2>ตัวละคร &amp; โลกเรื่อง</h2><small>' + (isContinuitySeries(p) ? 'ความจำ + ล็อกเสียงทุก EP' : 'ใช้ต่อเนื่องทุก EP') + '</small></div></div>' +
     '<button type="button" class="icon-btn" data-action="expand" data-value="cast" title="ขยายแก้รายละเอียดตัวละครและธีม"' + (running ? ' disabled' : '') + '>' + ic('expand') + '</button></div>' +
     '<div class="chip-list">' +
     (chars.length ? chars.slice(0, 5).map(c => '<span class="chip">' + esc(c.name) + '</span>').join('') : '<span class="chip">ยังไม่มีตัวละคร</span>') +
@@ -449,8 +452,8 @@ function castBlock(p, running) {
 function chatBlock(p, target, running) {
   const msgs = target?.messages || [];
   const hasShots = Boolean(target?.shots?.length);
-  const mode = (p.type !== 'series' && state.chatMode === 'split-chapter') ? 'plan' : state.chatMode;
-  const suggestions = p.type === 'series'
+  const mode = (!isSeriesType(p.type) && state.chatMode === 'split-chapter') ? 'plan' : state.chatMode;
+  const suggestions = isSeriesType(p.type)
     ? [
         'วางสตอรีบอร์ด EP ' + target.number + ' แนะนำตัวละครหลักในฉากเปิดสุดตื่นเต้น พร้อมพากย์ไทย',
         'วางสตอรีบอร์ดฉากต่อสู้ดุเดือดในตอนที่ ' + target.number + ' จบด้วยจุดหักมุมชวนติดตามตอนต่อไป',
@@ -470,9 +473,9 @@ function chatBlock(p, target, running) {
         ? (hasShots ? 'ปรับสตอรีบอร์ด' : 'วางสตอรีบอร์ด')
         : (target?.output ? 'สร้างวิดีโอปรับแก้' : 'สร้างวิดีโอเลย');
 
-  return '<aside class="block chat-block lock-exempt' + (p.type === 'series' ? ' series-height' : '') + '">' +
+  return '<aside class="block chat-block lock-exempt' + (isSeriesType(p.type) ? ' series-height' : '') + '">' +
     '<div class="block-head"><div class="block-title"><span class="block-icon emerald">' + ic('chat') +
-    '</span><div><h2>' + (p.type === 'series' ? 'แชทวางแผน &amp; สร้าง EP ' + String(target.number).padStart(2, '0') : 'แชทบอกไอเดีย &amp; ปรับแก้') + '</h2>' +
+    '</span><div><h2>' + (isSeriesType(p.type) ? 'แชทวางแผน &amp; สร้าง EP ' + String(target.number).padStart(2, '0') : 'แชทบอกไอเดีย &amp; ปรับแก้') + '</h2>' +
     '<small>พิมพ์บอกตรงๆ เหมือนคุยกับทีมงาน</small></div></div>' +
     '<button type="button" class="icon-btn" data-action="expand" data-value="logs" title="ดูประวัติ บันทึกสด และสถิติ Token">' + ic('expand') + '</button></div>' +
 
@@ -503,7 +506,7 @@ function chatBlock(p, target, running) {
     '<div class="chat-mode-bar"><div class="seg-group" role="group" aria-label="รูปแบบการสั่งงาน">' +
     '<button type="button" class="seg-btn" data-action="set-chat-mode" data-value="discuss" aria-pressed="' + (mode === 'discuss') + '"' + (running ? ' disabled' : '') + '>คุยกับผู้กำกับ</button>' +
     '<button type="button" class="seg-btn" data-action="set-chat-mode" data-value="plan" aria-pressed="' + (mode === 'plan') + '"' + (running ? ' disabled' : '') + '>วางสตอรีบอร์ด</button>' +
-    (p.type === 'series' ? '<button type="button" class="seg-btn" data-action="set-chat-mode" data-value="split-chapter" aria-pressed="' + (mode === 'split-chapter') + '"' + (running ? ' disabled' : '') + '>แยกหลาย EP</button>' : '') +
+    (isSeriesType(p.type) ? '<button type="button" class="seg-btn" data-action="set-chat-mode" data-value="split-chapter" aria-pressed="' + (mode === 'split-chapter') + '"' + (running ? ' disabled' : '') + '>แยกหลาย EP</button>' : '') +
     '<button type="button" class="seg-btn" data-action="set-chat-mode" data-value="chat" aria-pressed="' + (mode === 'chat') + '"' + (running ? ' disabled' : '') + '>สร้างวิดีโอเลย</button>' +
     '</div></div>' +
 
@@ -526,7 +529,7 @@ export function workspaceView() {
   const p = currentProfile();
   if (!p) { state.view = 'hub'; return hubView(); }
   const target = activeTarget(p);
-  const isSeries = p.type === 'series';
+  const isSeries = isSeriesType(p.type);
   const running = isRunning(p);
 
   return '<main class="bento-page' + (running ? ' is-locked' : '') + '">' +
