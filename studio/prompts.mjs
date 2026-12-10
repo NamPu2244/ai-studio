@@ -346,8 +346,17 @@ export function makeSplitChapterPrompt(project, target, style, dir, { styleDiges
   ].filter(Boolean).join('\n\n');
 }
 
-export function makeVisualPrompt(project, target, style, dir, timeline, { isRevision, imageAllowed, engineFiles = [], engineApiDigest = '', vendorLibs = [], hasCastRig = false, styleMd = '', styleDigest = '' }) {
+export function makeVisualPrompt(project, target, style, dir, timeline, { isRevision, imageAllowed, engineFiles = [], engineApiDigest = '', vendorLibs = [], hasCastRig = false, styleMd = '', styleDigest = '', existingArt = [] }) {
   const indexPath = path.join(dir, 'index.html');
+  const cutoutArt = style.artContract === 'cutout';
+  const artBudgetRule = cutoutArt
+    ? ' IMAGE BUDGET (the generator has a quota, a run that exhausts it produces no film): first list the distinct locations and the distinct character poses the ' + timeline.shots.length + ' shots really need, then generate ONE plate per distinct location and mood and ONE transparent actor layer per distinct pose, and point every shot that repeats them at the same file in manifest.json. Aim for at most ' + Math.max(8, Math.ceil(timeline.shots.length * 0.75)) + ' generated images in total. Save every image into ' + dir + '/art/ the moment it is generated, before requesting the next one, so a quota failure keeps the finished work. Generate the plates and actor layers for the opening shots first.' +
+      (existingArt.length ? ' These finished images are ALREADY in ' + dir + '/art/ from an earlier attempt: ' + existingArt.join(', ') + '. Look at each one. Reuse it only if it fits a shot AND passes the painted-set and stroke-weight rules above; regenerate any plate that is a hairline architectural line drawing. Generate only what is missing or rejected, and do not regenerate a usable file.' : '')
+    : '';
+  const artReference = style.referenceLocked ? './art/style_reference.png' : './art/style_reference.jpg';
+  const lockedArtRule = style.referenceLocked
+    ? ' The visual references are LOCKED, not optional inspiration. Use ./art/source_reference_01.png for the actual clip’s character contour, body simplicity, clothing and eye grammar; ./art/source_reference_02.png for face, hair and line economy; ./art/source_reference_03.png and ./art/source_reference_04.png for the clip’s denser set detail and local painted colour patches. The clip frames take priority for character line and proportions. Use ./art/style_reference.png, the frame selected by the user, as a secondary reference for purposeful irregularity and density of set detail. Do not use the saved demo art as a line reference; it predates this revision. Do not copy any reference characters, house, wardrobe, props, text, watermark or plot. Character outlines should be a controlled near-black stroke about 2–3 px at 720p (3–4.5 px at 1080p) with slight human variation; do not exaggerate wobble and do not draw hairlines. SET PLATES ARE PAINTED, NOT OUTLINED: draw sofas, walls, concrete and foliage as flat colour shapes with mottled darker patches and no contour around each object; put heavier dark strokes only on frames and key edges (window mullions, door frames, stair edges); paint brick block by block with uneven dark mortar; draw foliage as angular green shards. Reject a plate that looks like a clean architectural line drawing with the same thin stroke on every window, stone course and shrub. Garments need visible collar/seam/cuff structure and a few pose-caused folds, not dense wrinkle patterns. Compare every generated full frame and actor/set crop against the references at film size; reject a generic smooth anime or vector variant. Before accepting a frame, check that walls, doors, rails, stairs, hands and props occupy physically consistent sides; a transfer through a barrier requires a visibly open reachable path. If the action cannot read in one shot, split it into shots.'
+    : '';
   const timelinePath = path.join(dir, 'timeline.json');
   // Omit duplicate currentStoryboard because LOCKED VOICE-FIRST TIMELINE carries the exact shot list
   const context = buildContext(project, target, style, { includeStoryboard: false });
@@ -356,7 +365,9 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
   const usesThree = /three\.js|three\.module|webgl|3d/i.test(styleMd) || style.renderer === 'three';
   const usesCrt = /crt|vhs|ascii|silent|newsreel|found footage/i.test(style.name + ' ' + style.slug);
 
-  const engineHint = engineFiles.length
+  const engineHint = cutoutArt
+    ? '- Build the visual page as an image compositor. Load the original generated scene plates and transparent character poses from ./art/manifest.json. Canvas may position, crop, and animate those images; it MUST NOT draw character bodies, faces, hair, or architectural outlines with paths, rectangles, ellipses, or SVG.'
+    : engineFiles.length
     ? 'PRE-STAGED REAL STYLE ENGINE MODULES ALREADY IN THIS FOLDER (IMPORT & BUILD ON TOP OF THEM — DO NOT REWRITE THE ENGINE FROM SCRATCH!):\n' +
       engineFiles.map(f => '- ' + f).join('\n') +
       (engineFiles.includes('./engine/post_ts.js')
@@ -366,7 +377,9 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
             : '\nRead ONLY the specific `./engine/` file you import (1 quick read max), then craft bespoke, story-specific scenes tailored 100% to the user’s topic!'))
     : '- Write clean, complete, showreel-grade code in ' + indexPath + ' (you can import `bootCanvas2d` from `/core/studio_shell.js` to skip ~120 lines of canvas/timeline/caption/window-hook boilerplate and focus 100% of your output on rich bespoke visuals!).';
 
-  const threeHint = usesThree
+  const threeHint = cutoutArt
+    ? '- Draw only image layers with Canvas drawImage. Keep ctx.filter = none (never assign it), and do not use CSS/SVG filters, LUTs, grain, vignettes, bloom, or full-frame colour overlays.'
+    : usesThree
     ? '- 3D / THREE.JS TOOLKIT AVAILABLE: ALWAYS include `<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>` BEFORE module scripts! ' +
       (engineFiles.includes('./engine/post_ts.js')
         ? 'REAL 2.5D PIXEL ART (HD-2D) THREE.JS ENGINE IS STAGED IN `./engine/` — BUILD A 100% BESPOKE 3D DIORAMA WORLD FOR THIS EXACT STORY (NEVER import `./engine/chars.js` Wren/Keeper or recycle harbor/storm-cliff demo scenes! Draw custom characters, creatures, architecture, and worlds that match THIS story!):\n' +
@@ -412,7 +425,9 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
     ? '- OFFLINE CREATIVE CODING LIBRARIES AVAILABLE: ' + vendorLibs.join(', ') + ' (e.g., `rough.js` for hand-drawn sketch/whiteboard lines, `gsap` for deterministic timelines via `tl.time(t)`, `p5.brush` for GPU watercolor/oil/charcoal brushes).'
     : '';
 
-  const castHint = hasCastRig
+  const castHint = cutoutArt
+    ? '- SERIES VISUAL CONTINUITY: Keep the same generated face, hair, outfit, and body proportions across shot actor PNGs. Reuse image assets when a pose recurs; do not make a procedural cast.js rig.'
+    : hasCastRig
     ? '- SERIES VISUAL CONTINUITY: Shared character rig/palette from previous episodes is staged at `./cast.js`. Import or reuse its exact character proportions, colors, and props so characters look identical across episodes!'
     : isContinuitySeries(project)
       ? `- SERIES VISUAL CONTINUITY: Write shared recurring character colors, proportions, and sprite/draw builders into \`./cast.js\` inside \`${dir}\` and import \`./cast.js\` from \`index.html\`/\`art.js\` so Episodes 2+ reuse the exact same character rig!`
@@ -420,7 +435,9 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
         ? '- SERIES VISUAL CONTINUITY: Keep character colors, proportions, and design constants cleanly grouped at the top of the script so future episodes can stay visually consistent.'
         : '';
 
-  const captionRule = project.captions !== false
+  const captionRule = cutoutArt && project.captions !== false
+    ? '  5. WEBTOON SUBTITLES: use compact dark translucent band at bottom centre, white bold Thai sans with dark stroke, at most two short lines. No word-by-word yellow highlight. Keep faces, hands, and key props above it.'
+    : project.captions !== false
     ? ((project.captionStyle || 'kinetic') === 'kinetic'
         ? '  5. SHORT-FORM KINETIC SUBTITLES ENABLED: use `drawKineticCaption(ctx, shot, t, { width: W, height: H, ratio: "' + project.ratio + '" })` from `/core/lib.js` on every spoken shot (automatically syncs word highlights to Whisper `shot.words` in timeline.json with Thai `Intl.Segmenter` fallback and stays inside safe zones!).'
         : '  5. CLEAN BURNED-IN SUBTITLES ENABLED: show clean, readable, style-matched subtitles during `[shot.voiceStart, Math.min(shot.end - 0.12, shot.voiceEnd + 0.30)]` using `drawSafeSubtitle` from `/core/lib.js` so Thai text NEVER overflows or clips!')
@@ -436,7 +453,12 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
     '- Do NOT run ANY shell commands (NO still.mjs, NO video.mjs, NO readcheck.mjs, NO sheet.py, NO tts, NO ffmpeg, NO fetch_demo.sh). Lemo Studio runs QA checks, rendering, voiceover, music, SFX, and muxing automatically.',
     '- ZERO-WASTE TOKEN RULE: Do NOT call read_file on `timeline.json`, `shots.json`, `STYLE.md`, `SKILL.md`, or `./engine/*.js` — all shot timings, style rules, and engine APIs are ALREADY inline below! Write your files directly in minimal turns.',
     `- ACTIVE STYLE AUTHORITY (${style.name} · ${style.slug}): Render 100% strictly in "${style.name}" using ONLY its staged ./engine/ modules and visual grammar below. If any storyboard shot's "visual" field mentions a different/older medium (such as "HD-2D", "pixel-art", "pixel sprite", "RPG dialogue box", "watercolor", etc.), KEEP that shot's story, setting, subjects, and camera move, but TRANSLATE 100% of the rendering, materials, lighting, and characters into "${style.name}"!`,
-    '- VISUAL POLISH RULES: (a) CAMERA SIGHTLINE CLEARANCE — keep trees, pillars, walls, and foreground props out of the camera-to-subject sightline so main characters/faces are NEVER obstructed; (b) ANTI-WHITEOUT — keep bloom subtle (`strength <= 0.35`, `threshold >= 1.35`) and character emissive `<= 1.2` so faces never clip to solid white.',
+    style.referenceLocked
+      ? '- EXISTING STORYBOARD REUSE: The storyboard was written before the visual references were locked. Preserve each shot’s plot, dialogue, place, cast, action and camera intent, but treat its visual-style adjectives (such as crisp lines, straight geometry, generic flat art or panel presentation) as obsolete. The locked source-video crops and STYLE.md override those older look descriptions. Do not regenerate or rewrite the storyboard just to change the art style.'
+      : '',
+    cutoutArt
+      ? '- STORY-LED LOOK: Preserve the source artwork pixels and ink without a post filter. For EACH shot, derive the set palette and practical light from its described location, time, weather, and event in the timeline. Put rain, lightning, flood water, or other physical effects on local layers at their actual depth; keep the actor line and flat skin readable. A bright safe interior, overcast villa exterior, and dark flooded basement must look different because of their sets and events, not one clip-wide grade. Never apply a line filter or global lookPreset to the characters.'
+      : '- VISUAL POLISH RULES: (a) CAMERA SIGHTLINE CLEARANCE — keep trees, pillars, walls, and foreground props out of the camera-to-subject sightline so main characters/faces are NEVER obstructed; (b) ANTI-WHITEOUT — keep bloom subtle (`strength <= 0.35`, `threshold >= 1.35`) and character emissive `<= 1.2` so faces never clip to solid white.',
     '- Write ' + indexPath + ' (plus optional modular `./art.js` & `./scenes.js` inside `' + dir + '` if splitting a rich multi-scene film) and STOP IMMEDIATELY once ' + indexPath + ' is written.',
     engineHint,
     '- Voiceover audio has ALREADY been recorded and measured! At runtime in `index.html`, load `./timeline.json` via `const TL = await fetch("./timeline.json").then(r => r.json());` (contains exact shot timestamps, clean Thai `voice` strings, AND Whisper `words[]` for `drawKineticCaption`) — do NOT hardcode long Thai narration strings or word arrays inside `index.html`!',
@@ -446,8 +468,8 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
         ? '- Style Craft Digest (complete grammar for this style — skip reading STYLE.md unless you need a rare detail):\n' + styleDigest
         : '- Read ' + path.join(styleFolder(style), 'STYLE.md') + ' once to match its visual grammar, palette, typography, camera moves, and native transitions.',
     threeHint,
-    crtHint,
-    vendorHint,
+    cutoutArt ? '' : crtHint,
+    cutoutArt ? '' : vendorHint,
     castHint,
     'Project Context JSON:\n' + JSON.stringify(context),
     'LOCKED VOICE-FIRST TIMELINE (EXACT TIMESTAMPS — loaded at runtime from ./timeline.json, words[] omitted here to keep prompt lean):\n' + JSON.stringify(compactTl),
@@ -466,7 +488,9 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
       '  6. Export `window.TEXTS = (t) => [...]` returning active visible title/label boxes `{ id, text, x0, y0, x1, y1 }` (in viewport px; omit spoken subtitle bars or mark them `pass: true`) so automated `readcheck.mjs` can verify legibility, AND export `window.EV = [{ t, type, gain }]` for major visual impacts/transitions (valid types: whoosh, click, pop, thump, crash, creak, ding, ignite, rumble, roar, quindar, heartbeat, step, clack) so Lemo Studio synthesizes frame-synced Foley SFX!\n' +
       '  7. During the final ' + timeline.outroHold + 's outro hold after the last spoken word ends, keep the closing visual alive (gentle camera drift / settling motion) so the film finishes gracefully.\n' +
       '  8. Load `/core/lib.js` and `/core/fonts/fonts.css` (includes Prompt, IBM Plex Sans Thai, Noto Sans Thai, plus Thai serif/handwritten/display OFL fonts when installed) and await `document.fonts.ready`.',
-    imageAllowed
+    cutoutArt
+      ? `MANDATORY IMAGE-BACKED CUTOUT ART CONTRACT: Before writing index.html, invoke your built-in image-generator using ${artReference} as the APPROVED LINE-STYLE REFERENCE.${lockedArtRule} Generate original artwork for this story: clean empty background plates and transparent PNG character pose layers at matching 16:9 canvas coordinates. Preserve the reference's economical hand-inked near-black contours with subtle human variation, flat muted opaque fills, shallow hand-inked architecture, small simple faces, and plausible figure scale. NO geometric vector-puppet bodies, uniform machine outlines, glossy anime shading, airbrushed character gradients, bloom, vignette, grain, or printed text. Author each plate's colour and lighting from that shot's story action; do not reuse one mood filter across the film. Save files under ${dir}/art/ and write ./art/manifest.json with {"shots":[{"plate":"./art/shot_01_plate.png","actors":["./art/shot_01_actors.png"]}, ...]} for EXACTLY ${timeline.shots.length} shots; reusable files may appear in multiple shots. Actor PNGs must have transparent background and retain their intended position and scale relative to each plate. index.html MUST fetch './art/manifest.json', preload all referenced images, then draw the plate and actors with drawImage in that order, without ctx.filter or CSS filter. Use held poses, tiny stepped changes, restrained camera moves, hard cuts, and subtitles. ${artBudgetRule} Do not write index.html until the art exists. If image generation fails, report failure; never substitute code-drawn people or scenery.`
+      : imageAllowed
       ? 'AI IMAGE GENERATION UNLOCKED FOR ALL STYLES: You may freely invoke your built-in `image-generator` subagent to generate consistent character art, rich illustrated backgrounds, or cinematic scene plates, copy/save them directly into `' + dir + '/art/` (loaded via `./art/...`), and animate them smoothly on canvas with parallax, particles, and camera moves! (Also supports Canvas 2D / WebGL / SVG / staged `./engine/` / `/core/vendor/` and `./assets/`.)'
       : 'Draw visuals in code (Canvas 2D / WebGL / SVG / staged `./engine/` / `/core/vendor/`) or use uploaded files under `./assets/`.',
     'When ' + indexPath + ' is written on disk, stop immediately and reply with 1–2 concise Thai sentences summarizing the visual direction (plain text only, no file paths or markdown links).',
@@ -553,7 +577,9 @@ export function makeShotRevisePrompt(project, target, style, dir, timeline, shot
     '- Shot visual brief: ' + (sh.visual || '(keep existing scene concept)'),
     '- Shot voice/caption: ' + (sh.voice || '(none)'),
     '- DIRECTOR REVISION NOTE FOR THIS SHOT: ' + userNote,
-    '- RULES: (1) Edit ONLY Shot #' + shotNum + ' using targeted `edit_file` changes; (2) Keep `window.DUR = ' + timeline.totalDuration + '` exact; (3) Keep camera-to-subject sightline 100% clear (no trees/props blocking characters) and bloom subtle (`strength <= 0.35`, `threshold >= 1.35`, character `emI <= 1.2`); (4) Keep all other shots completely untouched.',
+    style.artContract === 'cutout'
+      ? '- RULES: (1) Revise ONLY Shot #' + shotNum + ' and keep window.DUR = ' + timeline.totalDuration + '; (2) preserve generated plate and transparent actor layers in art/manifest.json, generating new art for this shot if its picture changes; (3) preserve the approved ink with no ctx.filter, CSS filter, grain, vignette, glow, or whole-frame colour grade; (4) choose set light and physical effects from this shot’s story action; (5) leave other shots untouched.'
+      : '- RULES: (1) Edit ONLY Shot #' + shotNum + ' using targeted `edit_file` changes; (2) Keep `window.DUR = ' + timeline.totalDuration + '` exact; (3) Keep camera-to-subject sightline 100% clear (no trees/props blocking characters) and bloom subtle (`strength <= 0.35`, `threshold >= 1.35`, character `emI <= 1.2`); (4) Keep all other shots completely untouched.',
     '- Stop immediately after applying the targeted edit and reply with 1 short Thai sentence describing what was fixed in Shot #' + shotNum + '.',
   ].join('\n\n');
 }

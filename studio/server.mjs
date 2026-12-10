@@ -8,6 +8,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { active, cancel, connection, ensureVoicePreview, previewShotVoice, snapshot, startJob, subscribeJob } from './jobs.mjs';
+import { pyEnv, venvPython } from './jobs/runner.mjs';
 import { coverChat, startCoverArtJob } from './jobs/cover-art.mjs';
 import { closeCoverBrowser, cleanComp, cleanCoverUi, coverDefaults, coverFolder, coverFontKey, coverKey, exportCoverPng, pickArt, readCovers, removeCoverArt, writeCovers, COVER_LAYOUTS, COVER_RATIOS } from './cover.mjs';
 import { buildFlowPack, FLOW_STYLE_LOCKS } from '../core/flow/flow_pack.mjs';
@@ -242,7 +243,7 @@ function maskKey(k) {
 
 function runCmd(cmd, args, timeout = 30000) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd: root });
+    const child = spawn(cmd, args, { cwd: root, env: pyEnv(cmd) });
     let out = '', err = '';
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('timeout')); }, timeout);
     child.stdout.on('data', d => { out += d; });
@@ -801,7 +802,7 @@ async function route(req, res) {
       const assetsDir = path.join(projectDir(p.id), 'assets');
       const srcImg = path.join(assetsDir, asset.file);
       const prefix = 'sb-' + randomUUID().slice(0, 6);
-      const pyBin = path.join(root, '.venv', 'bin', 'python');
+      const pyBin = venvPython;
       const pyArgs = [
         path.join(root, 'core', 'flow', 'slice_storyboard.py'),
         srcImg,

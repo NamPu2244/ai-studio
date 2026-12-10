@@ -1,0 +1,5 @@
+Original characters, sets and pose images: generated in this session with OpenAI image generation; prompts and asset roles in art/PROMPTS.md. The referenced YouTube video informed drawing grammar only and supplied no film pixels.
+Thai voices: Microsoft Thai neural voices Premwadee and Niwat, generated through edge-tts. The resulting WAV files are included in vo/ so the demo rebuild does not require the voice service.
+Thai subtitle font: Kanit Bold, copyright 2020 The Kanit Project Authors (https://github.com/cadsondemak/kanit), SIL Open Font License 1.1. The library copy is $LIB/core/fonts/Kanit-Bold.ttf; its name table declares the licence and $LIB/core/fonts/OFL.md contains the standard OFL text.
+Music, room/street air and foley: original procedural synthesis in mix.py using NumPy/SciPy and $LIB/core/audio/sfx.py.
+Video composition: original Canvas 2D code in index.html; Lemo-Opuscar core render and mux tools are used at build time.

@@ -5,7 +5,7 @@ import { copyFile, mkdir, readFile, readdir, rename, stat, writeFile } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { atomicJson, projectDir, ratios, stripVoiceTags } from '../store.mjs';
-import { emitJobEvent, log, run, setStage, snapshot, venvPython } from './runner.mjs';
+import { emitJobEvent, log, run, setStage, shBin, shEnv, snapshot, venvPython } from './runner.mjs';
 import { checkSource, readSourceTextBundle, sortStillsNumeric } from './qa.mjs';
 
 export async function synthesizeAmbientMusic(job, timeline, outPath, style, creditsPath, paletteOverride = '') {
@@ -376,9 +376,9 @@ export async function renderAndMux(job, project, target, style, sourceDir, outDi
     const mix = path.join(outDir, 'mix.wav');
     args.push(...inputs, '-filter_complex', filters.join(';'), '-map', '[out_a]', '-vn', '-t', String(duration), '-ar', '48000', '-ac', '2', '-c:a', 'pcm_f32le', mix);
     await run('ffmpeg', args, { job, timeout: 10 * 60000 });
-    await run('sh', ['core/render/mux.sh', picture, mix, final, String(project.fps), String(grain)], {
+    await run(shBin, ['core/render/mux.sh', picture, mix, final, String(project.fps), String(grain)], {
       job,
-      env: { ...process.env, LEMO_COLOR: 'bt709', LEMO_FAST_COPY: fastCopy, LEMO_PRESET: 'medium' },
+      env: { ...shEnv(), LEMO_COLOR: 'bt709', LEMO_FAST_COPY: fastCopy, LEMO_PRESET: 'medium' },
       timeout: 10 * 60000,
       onLine: line => log(job, line),
     });

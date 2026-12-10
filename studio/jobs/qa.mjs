@@ -5,7 +5,7 @@ import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, stat, utimes, writeF
 import path from 'node:path';
 import { films, isContinuitySeries, isSeriesType, projectDir, root, styleFolder } from '../store.mjs';
 import { extractEngineApiDigest, getStyleDigest } from '../style-digest.mjs';
-import { log, run, setStage, venvPython } from './runner.mjs';
+import { log, run, setStage, shBin, shEnv, venvPython } from './runner.mjs';
 import { round2 } from './voice.mjs';
 
 const fetchDemoPending = new Map();
@@ -53,7 +53,7 @@ export async function stageStyleEngine(job, style, sourcePath) {
     setStage(job, 'agent', 40, 'กำลังดึงเอนจินภาพเฉพาะของสไตล์ ' + style.name + '…', 'auto-stage tools/fetch_demo.sh ' + style.slug);
     let pendingFetch = fetchDemoPending.get(style.slug);
     if (!pendingFetch) {
-      pendingFetch = run('sh', ['tools/fetch_demo.sh', style.slug], { timeout: 60000 })
+      pendingFetch = run(shBin, ['tools/fetch_demo.sh', style.slug], { env: shEnv(), timeout: 60000 })
         .catch(e => { log(job, 'ดึง demo/engine ไม่สำเร็จ (ดำเนินการต่อแบบโค้ดในตัว): ' + e.message); })
         .finally(() => fetchDemoPending.delete(style.slug));
       fetchDemoPending.set(style.slug, pendingFetch);

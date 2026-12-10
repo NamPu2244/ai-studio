@@ -538,6 +538,11 @@ export async function catalog() {
         category: personal ? 'My styles' : data.category_en || 'Other',
         description: (data.uses || []).slice(0, 4).join(' · ') || data.line || '',
         needs: Array.isArray(data.needs) ? data.needs : [],
+        artContract: data.artContract === 'cutout' ? 'cutout' : '',
+        referenceLocked: data.referenceLocked === true,
+        referenceFiles: Array.isArray(data.referenceFiles)
+          ? data.referenceFiles.filter(name => /^reference\/[a-z0-9-]+\.png$/.test(name))
+          : [],
         defaultFps: [24, 25, 30, 60].includes(Number(data.defaultFps)) ? Number(data.defaultFps) : 24,
         grain: Number.isFinite(Number(data.grain)) ? Number(data.grain) : 0,
         musicPalette: typeof data.musicPalette === 'string' ? data.musicPalette : '',

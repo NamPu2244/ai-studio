@@ -17,13 +17,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const venvPython = existsSync(path.join(root, '.venv', 'bin', 'python'))
-  ? path.join(root, '.venv', 'bin', 'python')
-  : 'python3';
+// On Windows .venv/bin/python is an sh shim node can't spawn: use Scripts/python.exe (with the UTF-8 env the shim sets).
+const winPy = path.join(root, '.venv', 'Scripts', 'python.exe');
+const isWin = process.platform === 'win32';
+const venvPython = isWin && existsSync(winPy) ? winPy
+  : existsSync(path.join(root, '.venv', 'bin', 'python'))
+    ? path.join(root, '.venv', 'bin', 'python')
+    : 'python3';
 
 function runCmd(cmd, args, timeout = 180000) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { cwd: root });
+    const p = spawn(cmd, args, { cwd: root, env: isWin && cmd === winPy ? { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' } : process.env });
     let out = '', err = '';
     const timer = setTimeout(() => { p.kill('SIGKILL'); reject(new Error(`${cmd} timeout`)); }, timeout);
     p.stdout.on('data', d => { out += d; });

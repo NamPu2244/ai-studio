@@ -1,0 +1,28 @@
+{
+  "duration": 20,
+  "shots": [
+    { "id": "room", "start": 0, "end": 3 },
+    { "id": "call", "start": 3, "end": 8 },
+    { "id": "stop", "start": 8, "end": 11 },
+    { "id": "walk", "start": 11, "end": 15 },
+    { "id": "turn", "start": 15, "end": 20 }
+  ],
+  "dialogue": [
+    { "id": "librarian", "start": 3.5, "text": "เดี๋ยวก่อน หนังสือของคุณยังอยู่ที่ฉัน" },
+    { "id": "courier", "start": 15.5, "text": "ขอบคุณครับ ผมลืมไปเลย" }
+  ],
+  "subtitles": [
+    { "t0": 3.25, "t1": 7.95, "text": "เดี๋ยวก่อน! หนังสือของคุณยังอยู่ที่ฉัน" },
+    { "t0": 15.2, "t1": 19.95, "text": "ขอบคุณครับ ผมลืมไปเลย" }
+  ],
+  "events": [
+    { "t": 3.15, "type": "step" },
+    { "t": 3.55, "type": "step" },
+    { "t": 4.04, "type": "curtain" },
+    { "t": 11.4, "type": "step" },
+    { "t": 11.9, "type": "step" },
+    { "t": 12.4, "type": "step" },
+    { "t": 12.9, "type": "step" },
+    { "t": 15.0, "type": "paper" }
+  ]
+}

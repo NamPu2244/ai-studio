@@ -1,0 +1,21 @@
+{
+  "slug": "webtoon-drama-stage",
+  "en": "Webtoon Drama Stage",
+  "cn": "网漫情景剧",
+  "based_on": "comic-history",
+  "borrows": [],
+  "needs": ["image-generation"],
+  "artContract": "cutout",
+  "referenceLocked": true,
+  "referenceFiles": [
+    "reference/clip-character-group.png",
+    "reference/clip-character-close.png",
+    "reference/clip-set-exterior.png",
+    "reference/clip-set-interior.png"
+  ],
+  "grain": 0,
+  "library_version": "8d5b693",
+  "created": "2026-12-10",
+  "line": "Original flat 2D webtoon characters with economical hand-inked outlines act through held poses and reaction cuts against muted shallow architectural sets, with clear Thai subtitles.",
+  "line_cn": "原创扁平二维网漫角色以简洁细线、定格姿势、眼神和口型变化，在低饱和浅透视场景中表演，并配清晰泰文字幕。"
+}

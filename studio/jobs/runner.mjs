@@ -2,15 +2,59 @@
  * Core Subprocess Runner, Antigravity CLI Orchestration, Effort Tiering & Live Job Event Bus.
  */
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { atomicJson, root } from '../store.mjs';
 import { describeStreamEvent, estimateTokens, parseStreamEvents } from '../prompts.mjs';
 
 export const cli = process.env.LEMO_AGY_BIN || 'agy';
-export const venvPython = path.join(root, '.venv', 'bin', 'python');
-export const clonePython = path.join(root, '.venv-clone', 'bin', 'python');
+export const pythonIn = dir => process.platform === 'win32'
+  ? path.join(root, dir, 'Scripts', 'python.exe')
+  : path.join(root, dir, 'bin', 'python');
+// setup.sh's .venv/bin/python shim forces UTF-8 on Windows; calling python.exe directly must keep that (Thai text in args and output).
+export const pyEnv = (file, env = process.env) => process.platform === 'win32' && /python(\.exe)?$/i.test(file)
+  ? { ...env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+  : env;
+export const venvPython = pythonIn('.venv');
+export const clonePython = pythonIn('.venv-clone');
+// POSIX shell for core/render/mux.sh and tools/*.sh. Stays plain 'sh' when PATH has it (all non-Windows hosts).
+// On Windows, falls back to Git for Windows' sh.exe so a Studio started with a PATH lacking Git still works.
+function findSh() {
+  if (process.env.LEMO_SH_BIN) return process.env.LEMO_SH_BIN;
+  if (process.platform !== 'win32') return 'sh';
+  const dirs = (process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean);
+  const gitRoots = [
+    ...dirs.filter(d => /[\\/]git[\\/](cmd|bin|usr[\\/]bin|mingw64[\\/]bin)$/i.test(d)).map(d => d.replace(/[\\/](cmd|bin|usr[\\/]bin|mingw64[\\/]bin)$/i, '')),
+    process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Git'),
+    process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Git'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Git'),
+  ].filter(Boolean);
+  const fromPath = [...dirs.map(d => path.join(d, 'sh.exe')), ...gitRoots.map(g => path.join(g, 'usr', 'bin', 'sh.exe'))].find(c => existsSync(c));
+  return fromPath || gitInstallShFromRegistry() || 'sh';
+}
+function gitInstallShFromRegistry() {
+  for (const hive of ['HKLM', 'HKCU']) {
+    try {
+      const out = execFileSync('reg', ['query', `${hive}\\SOFTWARE\\GitForWindows`, '/v', 'InstallPath'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      const dir = /InstallPath\s+REG_SZ\s+(.+)/.exec(out)?.[1]?.trim();
+      const sh = dir && path.join(dir, 'usr', 'bin', 'sh.exe');
+      if (sh && existsSync(sh)) return sh;
+    } catch { /* key absent: try next hive */ }
+  }
+  return null;
+}
+export const shBin = findSh();
+// The scripts call awk, mv, sed... that live beside sh.exe, so put that folder on the child's PATH too.
+export function shEnv(base = process.env) {
+  if (process.platform !== 'win32' || !path.isAbsolute(shBin)) return base;
+  const key = Object.keys(base).find(k => k.toLowerCase() === 'path') || 'PATH';
+  const dir = path.dirname(shBin);
+  const cur = base[key] || '';
+  if (cur.split(path.delimiter).some(d => d.toLowerCase() === dir.toLowerCase())) return base;
+  return { ...base, [key]: cur ? cur + path.delimiter + dir : dir };
+}
 export const previewDir = path.join(root, '.lemo-cache', 'voice-previews');
 export const sharedTtsCacheDir = path.join(root, '.lemo-cache', 'tts-clone');
 export const bundledPreviewDir = path.join(root, 'studio', 'public', 'previews');
@@ -109,7 +153,7 @@ export function run(file, args, options = {}) {
   if (job?.cancelled) return Promise.reject(new Error('ยกเลิกงานแล้ว'));
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, {
-      cwd, env, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+      cwd, env: pyEnv(file, env), detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
     if (job) job.child = child;
     let stdout = '', stderr = '', timedOut = false, stalled = false;
@@ -320,7 +364,18 @@ export async function runAntigravityOnce(job, project, dir, prompt, { timeoutMs,
     args.push('--model', model);
     log(job, `โมเดล Antigravity: ${model} (effort: ${effort} · prompt ~${estIn.toLocaleString()} tok)`);
   }
-  args.push('-p', prompt);
+  // Windows caps a command line at 32,767 chars (spawn ENAMETOOLONG). A prompt that would overflow it goes to agy
+  // on stdin as one stream-json user message instead of -p; the model sees the same text. Short prompts keep -p.
+  const winQuoted = s => s.length + 3 + (s.match(/["\\]/g)?.length || 0);
+  const useStdinPrompt = process.platform === 'win32'
+    && [cli, ...args, '-p', prompt].reduce((n, a) => n + winQuoted(a), 0) > 30000;
+  let stdinPrompt = '';
+  if (useStdinPrompt) {
+    args.push('--input-format', 'stream-json');
+    stdinPrompt = JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n';
+  } else {
+    args.push('-p', prompt);
+  }
 
   let streamTicks = 0;
   let lastDesc = '';
@@ -359,7 +414,7 @@ export async function runAntigravityOnce(job, project, dir, prompt, { timeoutMs,
 
   let result;
   try {
-    result = await run(cli, args, { cwd: dir, job, timeout: timeoutMs + 45000, stallMs, onLine });
+    result = await run(cli, args, { cwd: dir, job, input: stdinPrompt, timeout: timeoutMs + 45000, stallMs, onLine });
   } catch (e) {
     if (e.code === 'ENOENT') throw new Error('ไม่พบโปรแกรม Antigravity ในเครื่อง');
     if (!job.cancelled && expectedFile && checkComplete && await checkComplete(project, dir, expectedFile, startedMs, role)) {

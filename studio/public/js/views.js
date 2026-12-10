@@ -8,6 +8,7 @@ import {
   progressStepsHtml, speakerOptionsHtml, state, tagBarHtml, totalShotSeconds,
   voiceInfo, voiceSelectHtml, voiceStylePresetsList,
 } from './state.js';
+import { previousVideoNotice } from './build-status.js';
 
 export function topbar() {
   const c = state.connection;
@@ -165,6 +166,8 @@ function videoStageBlock(p, target, running) {
     (!out.ratio || out.ratio === p.ratio) &&
     (!out.captionStyle || out.captionStyle === (p.captionStyle || 'kinetic'));
 
+  const oldVideoNotice = previousVideoNotice(p, target, running);
+
   const hasCheckpoint = Boolean(target?.checkpoint) && !running;
   const cpLabel = target?.checkpoint?.stage === 'visual_done'
     ? 'สร้างเสียงและภาพเสร็จแล้วจากรอบก่อน — กดทำต่อเพื่อเรนเดอร์ทันที'
@@ -200,6 +203,8 @@ function videoStageBlock(p, target, running) {
       '<button type="button" class="btn sm ghost" data-action="expand" data-value="logs">ดูบันทึกสด</button>' +
       '<button type="button" class="btn danger sm" data-action="cancel-job">' + ic('stop') + ' หยุดการทำงาน</button></div></div>' : '') +
     '</div></div>' +
+
+    (oldVideoNotice ? '<div class="sync-banner" role="alert"><span>' + esc(oldVideoNotice) + '</span></div>' : '') +
 
     (hasCheckpoint ? '<div class="resume-banner"><span>' + esc(cpLabel) + '</span>' +
       '<button type="button" class="btn sm accent" data-action="resume-job">' + ic('play') + ' ทำต่อจากจุดที่ค้าง</button></div>' : '') +
@@ -422,18 +427,19 @@ function voiceBlock(p, target, running) {
 function styleBlock(p, running) {
   const s = findStyle(p.style);
   const vm = p.visualMode || 'code';
+  const cutoutArt = s?.artContract === 'cutout';
   return '<section class="block interactive"><div class="block-head"><div class="block-title"><span class="block-icon">' + ic('palette') +
-    '</span><div><h2>สไตล์ภาพ &amp; โหมดเรนเดอร์</h2><small>' + (vm === 'ai-cinema' ? 'AI Cinema 2.5D · เจนภาพทุกฉากอัตโนมัติ' : 'Lemo โค้ด + ปลดล็อก AI Art ทุกสไตล์') + ' · ' + p.assets.length + ' ไฟล์</small></div></div>' +
+    '</span><div><h2>สไตล์ภาพ &amp; โหมดเรนเดอร์</h2><small>' + (cutoutArt ? 'ภาพวาดตัวละครและฉากแยกชั้น · Image Generator' : vm === 'ai-cinema' ? 'AI Cinema 2.5D · เจนภาพทุกฉากอัตโนมัติ' : 'Lemo โค้ด + ปลดล็อก AI Art ทุกสไตล์') + ' · ' + p.assets.length + ' ไฟล์</small></div></div>' +
     '<div class="block-actions"><button type="button" class="btn sm ghost" data-action="expand" data-value="assets"' + (running ? ' disabled' : '') + '>' + ic('upload') + ' สื่อ</button>' +
     '<button type="button" class="icon-btn" data-action="expand" data-value="settings" title="ตั้งค่าโปรไฟล์ ภาษา และคำอ่าน"' + (running ? ' disabled' : '') + '>' + ic('expand') + '</button></div></div>' +
     '<button type="button" class="style-mini" data-action="expand" data-value="styles"' + (running ? ' disabled' : '') + '>' +
     (s?.poster ? '<img src="' + esc(s.poster) + '" alt="">' : '') +
     '<div style="flex:1;min-width:0"><strong>' + esc(s?.name || p.style) + '</strong><small>' + esc(s?.category || '') + ' · ' + p.fps + ' fps · ✦ AI Art พร้อมใช้</small></div>' +
     '<span class="btn sm ghost">เปลี่ยน</span></button>' +
-    '<div class="bgm-row" style="margin-top:8px"><select data-profile-field="visualMode" aria-label="โหมดสร้างภาพหลัก"' + (running ? ' disabled' : '') + '>' +
+    (cutoutArt ? '<div class="bgm-row" style="margin-top:8px">ใช้ภาพวาดต้นฉบับแยกชั้นตามสไตล์นี้</div>' : '<div class="bgm-row" style="margin-top:8px"><select data-profile-field="visualMode" aria-label="โหมดสร้างภาพหลัก"' + (running ? ' disabled' : '') + '>' +
     '<option value="ai-cinema"' + (vm === 'ai-cinema' ? ' selected' : '') + '>โหมดภาพ: AI Cinema 2.5D (Image Generator ทุกฉาก · แนะนำ)</option>' +
     '<option value="code"' + (vm === 'code' ? ' selected' : '') + '>โหมดภาพ: Lemo โค้ด Canvas/3D (+ AI Art เสริม)</option>' +
-    '</select></div></section>';
+    '</select></div>') + '</section>';
 }
 
 function castBlock(p, running) {

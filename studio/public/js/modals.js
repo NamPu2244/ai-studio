@@ -575,6 +575,7 @@ export function openExpand(kind) {
 
   if (kind === 'settings' && p) {
     const glossary = p.glossary || [];
+    const cutoutArt = findStyle(p.style)?.artContract === 'cutout';
     openModal('ตั้งค่าโปรไฟล์ ภาษา แนวคิดเรื่อง และคำอ่าน',
       '<form data-form="save-settings" style="display:flex;flex-direction:column;gap:14px">' +
       '<div class="row-2">' +
@@ -589,10 +590,10 @@ export function openExpand(kind) {
       '<label class="field">เฟรมเรต<select name="fps">' + [24, 30, 60].map(f => '<option value="' + f + '"' + (Number(p.fps) === f ? ' selected' : '') + '>' + f + ' fps</option>').join('') + '</select></label>' +
       '</div>' +
       '<div class="row-2">' +
-      '<label class="field">โทนสีรวมคลิป (Look Preset)<select name="lookPreset">' +
+      (cutoutArt ? '<label class="field">โทนภาพตามเนื้อเรื่อง<input type="hidden" name="lookPreset" value="auto"><span>กำหนดแสงและบรรยากาศแยกตามฉาก โดยไม่ทับฟิลเตอร์บนลายเส้น</span></label>' : '<label class="field">โทนสีรวมคลิป (Look Preset)<select name="lookPreset">' +
       [['auto', 'อัตโนมัติ'], ['netflix-dark', 'Netflix มืดคม'], ['warm-cinema', 'ฟิล์มอุ่น'], ['vibrant-toon', 'การ์ตูนสดใส'], ['clean-editorial', 'บรรณาธิการสะอาด']].map(([k, lbl]) =>
         '<option value="' + k + '"' + ((p.lookPreset || 'auto') === k ? ' selected' : '') + '>' + lbl + '</option>').join('') +
-      '</select></label>' +
+      '</select></label>') +
       '<label class="field">จังหวะคลิป (Pacing)<select name="pacing">' +
       [['snappy', 'กระชับ (ไวรัล)'], ['balanced', 'ปกติ (เล่าเรื่อง)'], ['cinematic', 'ช้า (ซึ้ง/สารคดี)']].map(([k, lbl]) =>
         '<option value="' + k + '"' + ((p.pacing || 'balanced') === k ? ' selected' : '') + '>' + lbl + '</option>').join('') +

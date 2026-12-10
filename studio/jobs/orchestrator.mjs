@@ -15,6 +15,7 @@ import {
 } from '../prompts.mjs';
 import { getStyleDigest } from '../style-digest.mjs';
 import { writeCinema25dIndex } from '../../core/render/build_cinema25d.mjs';
+import { carryOverArt, checkCutoutArt, cutoutGenerationFailure, stageArtReference } from './generated-art.mjs';
 import {
   active, cleanAssistantText, cleanDirectorReply, emitJobEvent, friendlyError,
   log, runAntigravity, setStage, shortId, snapshot, stop,
@@ -579,6 +580,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     );
     if (job.cancelled) throw new Error('ยกเลิกงานแล้ว');
     await checkSource(sourcePath);
+    if (style.artContract === 'cutout') await checkCutoutArt(sourcePath, timeline.shots.length);
 
     const size = ratios[working.ratio][working.quality];
     let qa = await runVisualQA(job, sourcePath, outDir, timeline, size);
@@ -590,6 +592,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
         makeRepairPrompt(path.join(sourcePath, 'index.html'), timeline, qa.issues, postEditFiles),
         { timeoutMs: 5 * 60000, stallMs: 0, role: 'repair', expectedFile: 'index.html', checkComplete: hasCompleteOutput }
       ).catch(() => {});
+      if (style.artContract === 'cutout') await checkCutoutArt(sourcePath, timeline.shots.length);
       qa = await runVisualQA(job, sourcePath, outDir, timeline, size);
     }
     job.qa = { passed: qa.issues.length === 0, issues: qa.issues, stills: qa.stills };
@@ -800,8 +803,10 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
   await atomicJson(path.join(sourcePath, 'shots.json'), { summary: target.treatment || '', shots: syncedShots });
 
   // Step C: VISUAL BUILD + Single-Browser QA
-  const needsCodeBuild = !syncedShots.length || syncedShots.some(s => (s.visualType || 'code') === 'code');
-  const canReuseVisual = needsCodeBuild && job.kind === 'resume' && cpData?.stage === 'visual_done' &&
+  const cutoutArt = style.artContract === 'cutout';
+  if (cutoutArt && !imageAllowed) throw new Error('สไตล์นี้ต้องใช้ Image Generator เพื่อสร้างภาพตัวละครและฉากแยกชั้น');
+  const needsCodeBuild = cutoutArt || !syncedShots.length || syncedShots.some(s => (s.visualType || 'code') === 'code');
+  const canReuseVisual = !cutoutArt && needsCodeBuild && job.kind === 'resume' && cpData?.stage === 'visual_done' &&
     cpData.voiceSig === sig && cpData.visualSig === visSig && cpData.sourceJob &&
     await lstat(path.join(base, cpData.sourceJob, 'source', 'index.html')).then(s => s.isFile()).catch(() => false);
 
@@ -821,7 +826,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     await stageAssets(working, sourcePath);
     let builtCinema25d = false;
 
-    if (working.visualMode === 'ai-cinema' && imageAllowed) {
+    if (!cutoutArt && working.visualMode === 'ai-cinema' && imageAllowed) {
       const artDir = path.join(sourcePath, 'art');
       await mkdir(artDir, { recursive: true });
       const { digest: styleDigest } = await getStyleDigest(style, 'visual');
@@ -882,12 +887,20 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     }
 
     if (!builtCinema25d) {
+      let existingArt = [];
+      if (cutoutArt) {
+        await stageArtReference(style, sourcePath);
+        if (job.kind === 'resume') {
+          existingArt = await carryOverArt(base, job.id, sourcePath);
+          if (existingArt.length) log(job, `ใช้ภาพที่สร้างไว้แล้วจากรอบก่อน ${existingArt.length} ไฟล์ ไม่สร้างซ้ำ: ${existingArt.join(', ')}`);
+        }
+      }
       const { files: engineFiles, styleMd, styleDigest, engineApiDigest } = await stageStyleEngine(job, style, sourcePath);
       const vendorLibs = await detectVendorLibs();
-      const hasCastRig = await stageSeriesCastRig(working, sourcePath, style.key);
+      const hasCastRig = !cutoutArt && await stageSeriesCastRig(working, sourcePath, style.key);
       const prevSourceJob = target.source?.job || null;
       const prevStyle = target.source?.style || target.output?.style || null;
-      const isRevision = await stagePreviousSource(working, prevSourceJob, sourcePath, {
+      const isRevision = !cutoutArt && await stagePreviousSource(working, prevSourceJob, sourcePath, {
         prevStyle,
         styleKey: style.key,
         expectedEngineFiles: engineFiles,
@@ -901,7 +914,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
       const visualReply = await runAntigravity(
         job, working, sourcePath,
         makeVisualPrompt(working, target, style, sourcePath, timeline, {
-          isRevision, imageAllowed, engineFiles, engineApiDigest, vendorLibs, hasCastRig, styleMd, styleDigest,
+          isRevision, imageAllowed, engineFiles, engineApiDigest, vendorLibs, hasCastRig, styleMd, styleDigest, existingArt,
         }),
         { timeoutMs: 14 * 60000, stallMs: 0, role: 'visual', expectedFile: 'index.html', checkComplete: hasCompleteOutput }
       );
@@ -909,7 +922,12 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
       if (await recoverMisplacedFile(working, sourcePath, 'index.html', visualStarted)) {
         log(job, 'กู้คืนไฟล์ซอร์สจากโฟลเดอร์ข้างเคียงเรียบร้อยแล้ว');
       }
+      if (cutoutArt && !await lstat(path.join(sourcePath, 'index.html')).then(s => s.isFile()).catch(() => false)) {
+        const imageError = cutoutGenerationFailure(visualReply);
+        if (imageError) throw new Error(imageError);
+      }
       await checkSource(sourcePath);
+      if (cutoutArt) await checkCutoutArt(sourcePath, timeline.shots.length);
 
       const size = ratios[working.ratio][working.quality];
       let qa = await runVisualQA(job, sourcePath, outDir, timeline, size);
@@ -927,6 +945,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
           log(job, 'ข้ามการซ่อมอัตโนมัติ: ' + e.message);
         });
         if (job.cancelled) throw new Error('ยกเลิกงานแล้ว');
+        if (cutoutArt) await checkCutoutArt(sourcePath, timeline.shots.length);
         qa = await runVisualQA(job, sourcePath, outDir, timeline, size);
         if (job.cancelled) throw new Error('ยกเลิกงานแล้ว');
       }
@@ -979,8 +998,18 @@ export async function startJob(project, styles, { kind = 'plan', message = '', e
   if (!['discuss', 'plan', 'split-chapter', 'produce', 'resume', 'chat', 'rerender', 'revise-shot', 'retake-voice'].includes(kind)) throw problem(400, 'ไม่รู้จักคำสั่งนี้');
   const style = findStyle(styles, project.style);
   if (!style) throw problem(400, 'เลือกสไตล์ภาพก่อนเริ่มงาน');
+  if (style.artContract === 'cutout' && allowImage === false && !['discuss', 'plan', 'chat', 'split-chapter', 'retake-voice'].includes(kind)) {
+    throw problem(400, 'สไตล์นี้ต้องใช้ Image Generator เพื่อสร้างภาพตัวละครและฉากแยกชั้น');
+  }
   const target = targetOf(project, episodeId);
   const epId = isSeriesType(project.type) ? target.id : '';
+  if (style.artContract === 'cutout' && (kind === 'rerender' || kind === 'revise-shot')) {
+    const oldJob = target.source?.job || target.output?.job;
+    const validArt = oldJob && await checkCutoutArt(path.join(projectDir(project.id), 'runs', oldJob, 'source'), target.shots?.length || 0)
+      .then(() => true).catch(() => false);
+    if (!validArt && kind === 'rerender') kind = 'produce';
+    else if (!validArt) throw problem(400, 'คลิปเดิมไม่มีภาพวาดแยกชั้น กรุณาสร้างวิดีโอใหม่ก่อนแก้รายช็อต');
+  }
 
   if (kind === 'discuss' || kind === 'plan' || kind === 'chat' || kind === 'split-chapter') {
     const cleanMsg = text(message, 30000);
