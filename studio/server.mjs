@@ -8,6 +8,8 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { active, cancel, connection, ensureVoicePreview, previewShotVoice, snapshot, startJob, subscribeJob } from './jobs.mjs';
+import { coverChat, startCoverArtJob } from './jobs/cover-art.mjs';
+import { closeCoverBrowser, cleanComp, cleanCoverUi, coverDefaults, coverFolder, coverFontKey, coverKey, exportCoverPng, pickArt, readCovers, removeCoverArt, writeCovers, COVER_LAYOUTS, COVER_RATIOS } from './cover.mjs';
 import { buildFlowPack, FLOW_STYLE_LOCKS } from '../core/flow/flow_pack.mjs';
 import { addEpisode, allVoices, catalog, createProject, DEFAULT_GEMINI_TTS_MODEL, deleteEpisode, deleteProject, findStyle, formats, geminiVoices, musicPalettes, persist, problem, projectDir, projects, readProject, readStudioSettings, readVoiceProfiles, root, saveStudioSettings, saveVoiceProfiles, seed, slug, styleFolder, targetOf, text, updateEpisode, updateProject, voiceStylePresets } from './store.mjs';
 
@@ -22,6 +24,7 @@ const files = new Map([
   ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
   ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
+  ['/cover-export.html', ['cover-export.html', 'text/html; charset=utf-8']],
 ]);
 let styleCache, styleTime = 0;
 let connectionResult, connectionTime = 0;
@@ -128,6 +131,8 @@ function projectView(p) {
     job: current && history?.[0]?.id !== current.id ? { ...snapshot(current), status: 'running' } : history?.[0] || null,
   };
 }
+
+function safeJson(v) { try { return JSON.parse(v); } catch { return {}; } }
 
 async function mutate(id, operation) {
   if (active.has(id) || pending.has(id)) throw problem(409, 'โปรไฟล์กำลังทำงานหรือกำลังบันทึก');
@@ -904,6 +909,73 @@ async function route(req, res) {
     });
   }
 
+  // Cover (thumbnail): new art from the image generator + PNG export of the text layer (see studio/cover.mjs)
+  if (arg === 'covers') {
+    const project = await readProject(action);
+    const epId = url.searchParams.get('ep') || '';
+    const target = targetOf(project, epId);
+    const key = coverKey(project, target);
+    const epQ = project.type === 'series' ? '?ep=' + encodeURIComponent(target.id) : '';
+    const artUrl = a => '/api/projects/' + project.id + '/covers/' + encodeURIComponent(a.file) + epQ;
+    const styleList = await styles();
+    if (!extra && read) {
+      const state = await readCovers(project.id, key);
+      const artStyle = state.ui.artStyle && findStyle(styleList, state.ui.artStyle) ? state.ui.artStyle : project.style;
+      const fontKey = state.ui.fontKey || await coverFontKey(findStyle(styleList, artStyle));
+      return send(res, 200, {
+        key, defaults: coverDefaults(project, target), ui: state.ui, artStyle, fontKey,
+        layouts: COVER_LAYOUTS, ratios: COVER_RATIOS, chat: state.chat,
+        art: state.art.map(a => ({ ...a, url: artUrl(a) })),
+      });
+    }
+    if (read && /^art-[a-z0-9-]+\.(png|jpg)$/i.test(extra || '')) {
+      const file = path.basename(extra);
+      if (!/^art-[a-z0-9-]+\.(png|jpg)$/i.test(file)) throw problem(404, 'ไม่พบภาพปก');
+      return serveFile(req, res, coverFolder(project.id, key), file, file.endsWith('.png') ? 'image/png' : 'image/jpeg', { cache: true });
+    }
+    if (extra === 'art' && method === 'POST') {
+      const input = await body(req);
+      return send(res, 202, await mutate(action, p => startCoverArtJob(p, styleList, { ...input, episodeId: epId || input.episodeId || '' })));
+    }
+    if (extra && /^c[a-z0-9]{6,16}$/.test(extra) && method === 'DELETE') {
+      const state = await removeCoverArt(project.id, key, extra);
+      return send(res, 200, { art: state.art.map(a => ({ ...a, url: artUrl(a) })), ui: state.ui });
+    }
+    if (extra === 'chat' && method === 'POST') {
+      return send(res, 200, await coverChat(project, target, key, await body(req)));
+    }
+    if (extra === 'ui' && method === 'PUT') {
+      const input = await body(req);
+      const state = await readCovers(project.id, key);
+      state.ui = { ...state.ui, ...cleanCoverUi(input) };
+      await writeCovers(project.id, key, state);
+      return send(res, 200, { ui: state.ui });
+    }
+    if (extra === 'export.png' && read) {
+      const q = url.searchParams;
+      const state = await readCovers(project.id, key);
+      const defaults = coverDefaults(project, target);
+      const ratio = COVER_RATIOS.includes(q.get('ratio')) ? q.get('ratio') : (state.ui.ratio || '16:9');
+      const layout = COVER_LAYOUTS.includes(q.get('layout')) ? q.get('layout') : (state.ui.layout || 'A');
+      const scale = Number(q.get('scale') || state.ui.scale || 2);
+      const art = pickArt(state, ratio, q.get('art') || '');
+      if (!art) throw problem(404, 'ยังไม่มีภาพปกสัดส่วน ' + ratio + ' กรุณากดสร้างภาพปกก่อน');
+      const pick = (name, fallback) => (q.has(name) ? text(q.get(name), 160) : (typeof state.ui[name] === 'string' ? state.ui[name] : fallback));
+      const artStyle = findStyle(styleList, q.get('artStyle') || art.styleKey || state.ui.artStyle || project.style) || findStyle(styleList, project.style);
+      const spec = {
+        layout, ratio, title: pick('title', defaults.title), kicker: pick('kicker', defaults.kicker), sub: pick('sub', defaults.sub),
+        artUrl: artUrl(art), fontKey: q.get('fontKey') || state.ui.fontKey || await coverFontKey(artStyle), guides: q.has('guides') ? q.get('guides') === '1' : Boolean(state.ui.guides),
+        ...cleanComp(q.has('comp') ? safeJson(q.get('comp')) : (state.ui.comp?.[ratio] || {})),
+      };
+      const out = await exportCoverPng('http://' + host + ':' + port, spec, scale);
+      const label = (project.type === 'series' ? project.title + '-EP' + target.number : project.title).replace(/[\\/]/g, '-');
+      const headersOut = { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'X-Cover-Size': out.width + 'x' + out.height };
+      if (q.has('download')) headersOut['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(label + '-cover-' + ratio.replace(':', 'x') + '-' + out.width + 'x' + out.height + '.png');
+      res.writeHead(200, { ...headersOut, 'Content-Length': out.png.length });
+      return res.end(req.method === 'HEAD' ? undefined : out.png);
+    }
+  }
+
   // Exports (supports optional ?ep=<episodeId> for Series!)
   if (arg === 'export' && extra && read) {
     const allowed = { 'film.mp4': 'video/mp4', 'poster.jpg': 'image/jpeg', 'captions.srt': 'text/plain; charset=utf-8', 'captions.vtt': 'text/vtt; charset=utf-8' };
@@ -937,6 +1009,7 @@ async function shutdown() {
   stopping = true;
   server.close();
   server.closeAllConnections?.();
+  await closeCoverBrowser();
   const running = [...active];
   for (const [id, job] of running) if (job.status === 'running') cancel(id);
   await Promise.allSettled(running.map(([, job]) => job.completion));

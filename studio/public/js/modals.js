@@ -1,6 +1,6 @@
 /**
  * Lemo Studio Modals: Style Gallery, Voice Hub, Google Flow, Storyboard Fullscreen,
- * Settings, Cast Bible, Episodes, Telemetry & Logs, System & Effort Tiering.
+ * Settings, Cast Bible, Episodes, Telemetry & Logs, System & Effort Tiering, Cover.
  */
 import {
   activeTarget,
@@ -10,6 +10,8 @@ import {
   esc,
   findStyle,
   formatElapsed,
+  friendlyJobSub,
+  friendlyJobTitle,
   ic,
   isRunning,
   speakerOptionsHtml,
@@ -18,6 +20,7 @@ import {
   voiceSelectHtml,
   voiceStylePresetsList,
 } from './state.js';
+import { LAYOUTS, RATIOS, enableTitleDrag, mountCover } from './cover-layout.js';
 
 export function openModal(title, html, wide = false, kind = '') {
   cleanupModalMedia();
@@ -184,6 +187,130 @@ export function openLivePreviewModal(p, target, runId, timeline) {
     '<button type="button" class="btn sm soft" id="live-fix-visual-btn" data-action="open-revise-shot" data-value="0">' + ic('spark') + ' แก้ภาพฉากนี้</button>' +
     '<button type="button" class="btn sm ghost" id="live-fix-voice-btn" data-action="retake-shot-voice" data-value="0">' + ic('mic') + ' อัดเสียงฉากนี้ใหม่</button>' +
     '</div></div></div>', true, 'live');
+}
+
+/* ==================== COVER (THUMBNAIL) MODAL ==================== */
+const COVER_RATIOS = ['16:9', '9:16'];
+const COVER_SCALES = [[1, 1], [2, 1.5], [4, 3]]; // scale label -> device pixel ratio, same table as studio/cover.mjs
+
+export function coverPx(ratio, scale) {
+  const dpr = (COVER_SCALES.find(([s]) => s === Number(scale)) || COVER_SCALES[1])[1];
+  return Math.round(RATIOS[ratio].w * dpr) + '×' + Math.round(RATIOS[ratio].h * dpr);
+}
+
+/** The picture a ratio uses: the user's pick, else the newest one (same rule as pickArt in studio/cover.mjs). */
+export function coverArt(ratio) {
+  const c = state.cover;
+  const same = (c?.art || []).filter(a => a.ratio === ratio);
+  return same.find(a => a.id === c.ui.selected?.[ratio]) || same[same.length - 1] || null;
+}
+
+const paintSeq = {};
+let paintChain = Promise.resolve();
+/** Mounts run one after another and a stale request is skipped, so fast typing always ends on the latest text. */
+export function paintCover(ratio) {
+  const seq = (paintSeq[ratio] || 0) + 1;
+  paintSeq[ratio] = seq;
+  paintChain = paintChain.then(async () => {
+    const c = state.cover;
+    const host = dialog.querySelector('[data-cover-preview="' + ratio + '"]');
+    if (seq !== paintSeq[ratio] || !host || !c) return;
+    const info = await mountCover(host, {
+      layout: c.ui.layout, ratio, title: c.ui.title, kicker: c.ui.kicker, sub: c.ui.sub,
+      artUrl: coverArt(ratio)?.url || '', fontKey: c.fontKey, guides: c.guides, ...c.comp[ratio],
+    });
+    const warn = dialog.querySelector('[data-cover-overflow="' + ratio + '"]');
+    if (warn) warn.hidden = !info.overflow;
+    // drag the title on the preview; app.js saves it (covers.json) and syncs the sliders
+    enableTitleDrag(host, { onEnd: (x, y) => document.dispatchEvent(new CustomEvent('cover-title-moved', { detail: { ratio, x, y } })) });
+  }).catch(() => {});
+}
+export const paintCovers = () => COVER_RATIOS.forEach(paintCover);
+
+export function selectCoverArt(ratio, id) {
+  state.cover.ui.selected = { ...state.cover.ui.selected, [ratio]: id };
+  dialog.querySelectorAll('[data-action="cover-pick-art"][data-ratio="' + ratio + '"]').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.value === id));
+  });
+  paintCover(ratio);
+}
+
+/** Title position is set by dragging the text on the preview; this only offers the way back to the layout's own position. */
+function coverPosHtml(ratio) {
+  return '<div class="cover-pos"><small class="cover-pos-hint">ลากหัวข้อบนตัวอย่างเพื่อย้ายตำแหน่ง</small>' +
+    '<button type="button" class="btn sm soft" data-action="cover-pos-reset" data-value="' + ratio + '" title="กลับไปตำแหน่งเดิมของรูปแบบนี้">รีเซ็ตตำแหน่ง</button></div>';
+}
+
+function coverPaneHtml(ratio, running) {
+  const c = state.cover;
+  const list = c.art.filter(a => a.ratio === ratio);
+  const picked = coverArt(ratio);
+  const dis = running ? ' disabled' : '';
+  const [name, where] = ratio === '16:9' ? ['16:9 แนวนอน', 'YouTube · หน้าปกวิดีโอ'] : ['9:16 แนวตั้ง', 'Reels · TikTok · Shorts'];
+  return '<section class="cover-pane r' + ratio.replace(':', '') + '" aria-label="ปก ' + ratio + '">' +
+    '<div class="cover-pane-head"><div><strong>' + name + '</strong><small>' + where + '</small></div>' +
+    '<span class="pill">' + list.length + ' ภาพ</span></div>' +
+    '<div class="cover-frame"><div class="cover-preview" data-cover-preview="' + ratio + '" role="img" aria-label="ตัวอย่างปก ' + ratio + '"></div>' +
+    (running && c.generating === ratio ? '<span class="cover-busy"><span class="dot pulse"></span> กำลังวาดภาพใหม่…</span>' : '') + '</div>' +
+    '<p class="cover-warn" data-cover-overflow="' + ratio + '" role="status" hidden>หัวข้อยาวเกินไป ลองย่อให้สั้นลง</p>' +
+    coverPosHtml(ratio) +
+    (list.length
+      ? '<div class="cover-strip" role="group" aria-label="ภาพปก ' + ratio + ' ที่สร้างไว้ คลิกเพื่อเลือกใช้">' + list.map((a, i) =>
+          '<div class="cover-thumb-wrap"><button type="button" class="cover-thumb" data-action="cover-pick-art" data-value="' + esc(a.id) + '" data-ratio="' + ratio + '" aria-pressed="' + (a.id === picked?.id) + '"' +
+          ' aria-label="ใช้ภาพที่ ' + (i + 1) + ' · ' + esc(a.styleName) + '" title="' + esc(a.styleName + (a.note ? ' · ' + a.note : '')) + '"><img src="' + esc(a.url) + '" alt="" loading="lazy"></button>' +
+          '<button type="button" class="icon-btn xs cover-thumb-del" data-action="cover-del-art" data-value="' + esc(a.id) + '" aria-label="ลบภาพที่ ' + (i + 1) + '" title="ลบภาพนี้"' + dis + '>' + ic('trash') + '</button></div>').join('') + '</div>'
+      : '<div class="cover-empty">ยังไม่มีภาพปก ' + ratio + ' ตอนนี้เห็นแค่ตัวอักษรบนพื้นสำรอง กด <strong>สร้างภาพใหม่ ' + ratio + '</strong> ให้ AI วาดภาพจากเนื้อเรื่องและตัวละคร (ราว 2 นาที)</div>') +
+    '<div class="cover-actions">' +
+    '<button type="button" class="btn sm ' + (list.length ? 'soft' : 'accent') + '" data-action="cover-generate" data-value="' + ratio + '" title="ให้ AI วาดภาพปกใหม่ (ราว 2 นาที) ภาพเดิมยังเก็บไว้ทั้งหมด"' + dis + '>' + ic('spark') + ' สร้างภาพใหม่ ' + ratio + '</button>' +
+    '<div class="cover-export-row"><select data-cover-field="scale" aria-label="ความละเอียดไฟล์ปก ' + ratio + '">' +
+    COVER_SCALES.map(([s]) => '<option value="' + s + '"' + (Number(c.ui.scale) === s ? ' selected' : '') + '>' + s + 'x · ' + coverPx(ratio, s) + '</option>').join('') + '</select>' +
+    '<button type="button" class="btn sm accent" data-action="cover-export" data-value="' + ratio + '"' + (running || !picked ? ' disabled' : '') + '>' + ic('download') + ' Export PNG</button></div></div></section>';
+}
+
+export function openCoverModal(p) {
+  const c = state.cover;
+  const target = activeTarget(p);
+  const running = isRunning(p);
+  const pct = running ? Math.min(100, Math.max(5, p.job.progress || 8)) : 0;
+  const film = findStyle(p.style);
+  const byCat = new Map();
+  for (const s of state.styles) if (s.key !== p.style) byCat.set(s.category, [...(byCat.get(s.category) || []), s]);
+  const field = (key, label, max, placeholder, value = c.ui[key]) => '<label class="field">' + label + '<input data-cover-field="' + key + '" maxlength="' + max + '" value="' + esc(value) + '" placeholder="' + esc(placeholder) + '"></label>';
+
+  const focused = dialog.contains(document.activeElement) ? document.activeElement : null;
+  const refocus = focused?.dataset.coverField ? '[data-cover-field="' + focused.dataset.coverField + '"]'
+    : focused?.dataset.action ? '[data-action="' + focused.dataset.action + '"]' + (focused.dataset.value ? '[data-value="' + CSS.escape(focused.dataset.value) + '"]' : '') : '';
+
+  openModal('ทำปกคลิป' + (p.type === 'series' ? ' · EP ' + String(target.number).padStart(2, '0') : '') + ' · ' + (p.type === 'series' ? target.title : p.title),
+    (running ? '<div class="cover-job" role="status"><div class="cover-job-top"><strong data-live-title>' + esc(friendlyJobTitle(p.job)) + '</strong>' +
+      '<span><span data-live-pct>' + pct + '%</span> · <span class="elapsed-pill" data-live-elapsed>' + formatElapsed(p.job.startedAt) + '</span></span></div>' +
+      '<progress data-live-progress value="' + pct + '" max="100"></progress>' +
+      '<div class="cover-job-foot"><span data-live-status>' + esc(friendlyJobSub(p.job)) + '</span>' +
+      '<button type="button" class="btn danger sm" data-action="cancel-job">' + ic('stop') + ' หยุดการทำงาน</button></div></div>' : '') +
+    (c.error ? '<div class="cover-error" role="alert">วาดภาพปกไม่สำเร็จ: ' + esc(c.error) + '</div>' : '') +
+    '<div class="cover-grid">' + coverPaneHtml('16:9', running) + coverPaneHtml('9:16', running) +
+    '<div class="cover-controls">' +
+    '<fieldset class="cover-layouts"><legend>รูปแบบปก</legend>' + LAYOUTS.map(l =>
+      '<label class="cover-layout-opt"><input type="radio" name="cover-layout" value="' + l.id + '" data-cover-field="layout"' + (c.ui.layout === l.id ? ' checked' : '') + '>' +
+      '<strong>' + l.id + ' · ' + esc(l.name) + '</strong><small>' + esc(l.hint) + '</small></label>').join('') + '</fieldset>' +
+    field('title', 'หัวข้อบนปก', 120, c.defaults.title || 'ชื่อเรื่อง') +
+    field('kicker', 'ป้ายเล็กเหนือหัวข้อ (ไม่บังคับ)', 160, 'เช่น EP 01 หรือ ใหม่!') +
+    field('sub', 'คำโปรยใต้หัวข้อ (ไม่บังคับ)', 160, 'ประโยคสั้นชวนคลิก') +
+    '<label class="field">สไตล์ภาพของภาพใหม่<select data-cover-field="artStyle">' +
+    '<option value="' + esc(p.style) + '"' + (c.artStyle === p.style ? ' selected' : '') + '>ค่าเริ่มต้น: สไตล์ของคลิป · ' + esc(film?.name || p.style) + '</option>' +
+    [...byCat].map(([cat, list]) => '<optgroup label="' + esc(cat) + '">' +
+      list.map(s => '<option value="' + esc(s.key) + '"' + (c.artStyle === s.key ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</optgroup>').join('') +
+    '</select></label>' +
+    field('note', 'สั่งเพิ่มเติมตอนสร้างภาพ (ไม่บังคับ)', 500, 'สั่งเพิ่มเติม เช่น เน้นตัวละครหลัก', c.note) +
+    '<label class="check"><input type="checkbox" data-cover-field="guides"' + (c.guides ? ' checked' : '') + '> แสดงเส้นพื้นที่ปลอดภัย</label>' +
+    '<small class="cover-hint">กรอบแดงคือส่วนที่แอปวางปุ่มหรือป้ายทับ เส้นนี้ไม่ติดไปในไฟล์ PNG</small>' +
+    '</div></div>' +
+    '<div class="cover-foot"><small>ทุกภาพที่สร้างจะเก็บไว้ให้เลือกใช้ ทำปกไม่กระทบวิดีโอที่เรนเดอร์แล้ว</small>' +
+    '<button type="button" class="btn" data-action="close-modal">ปิด</button></div>', true, 'cover');
+  dialog.classList.add('cover-dialog');
+  const next = refocus && dialog.querySelector(refocus);
+  if (focused) (next && !next.disabled ? next : dialog.querySelector('[data-action="cancel-job"]') || dialog.querySelector('[data-action="close-modal"]'))?.focus();
+  paintCovers();
 }
 
 export function openExpand(kind) {

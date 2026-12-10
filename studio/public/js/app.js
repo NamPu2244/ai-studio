@@ -29,13 +29,18 @@ import {
 } from './state.js';
 import { createProfileView, hubView, topbar, workspaceView } from './views.js';
 import {
+  coverArt,
   glossaryRowHtml,
   metricsSummaryHtml,
+  openCoverModal,
   openExpand,
   openLivePreviewModal,
   openModal,
   openReviseShotModal,
+  paintCover,
+  paintCovers,
   renumberModalShots,
+  selectCoverArt,
   shotModalRowHtml,
   styleGalleryHtml,
 } from './modals.js';
@@ -63,7 +68,9 @@ function notifyJobFinished(job) {
         ? 'แยกนิยายเป็นซีรีส์หลาย EP พร้อมตัวละครเสร็จแล้ว!'
         : job.kind === 'plan'
           ? 'วางสตอรีบอร์ดเสร็จแล้ว! ตรวจสอบหรือกดสร้างวิดีโอได้เลย'
-          : 'สร้างวิดีโอเสร็จสมบูรณ์แล้ว!');
+          : job.kind === 'cover-art'
+            ? 'วาดภาพปกใหม่เสร็จแล้ว! เลือกภาพแล้วกด Export PNG ได้เลย'
+            : 'สร้างวิดีโอเสร็จสมบูรณ์แล้ว!');
   } else if (job.status === 'failed') {
     notify(job.error || 'ทำงานไม่สำเร็จ', true);
   } else if (job.status === 'canceled') {
@@ -124,8 +131,11 @@ function syncSseStream() {
       upsertProfile(fresh);
       if (state.view === 'workspace' && state.activeId === pid) {
         render();
-        updateLiveMetricsModal(fresh.job || payload.job);
-        notifyJobFinished(fresh.job || payload.job);
+        // a cover job is not written to history, so fresh.job is still the last film job: only the payload knows how it ended
+        const finished = payload.job?.kind === 'cover-art' ? payload.job : (fresh.job || payload.job);
+        updateLiveMetricsModal(finished);
+        notifyJobFinished(finished);
+        if (finished?.kind === 'cover-art') coverJobDone(finished).catch(err => notify(err.message, true));
       }
     } catch { /* fallback poll handles transient fetch failure */ }
   });
@@ -225,7 +235,7 @@ async function launchJob(payload) {
 }
 
 /* ==================== ACTIONS & EVENTS ==================== */
-const allowedWhileRunning = new Set(['cancel-job', 'go-hub', 'expand', 'close-modal']);
+const allowedWhileRunning = new Set(['cancel-job', 'go-hub', 'expand', 'close-modal', 'cover-pick-art', 'cover-pos-reset']);
 
 let liveRaf = 0;
 let livePlaying = false;
@@ -276,7 +286,144 @@ function liveSeek(t) {
 
 dialog.addEventListener('close', () => {
   stopLivePlayback();
+  flushCoverUi();
 });
+
+/* ==================== COVER (THUMBNAIL) ==================== */
+function coverUrl(c, tail = '', params = {}) {
+  const q = new URLSearchParams(params);
+  if (c.epId) q.set('ep', c.epId);
+  const qs = q.toString();
+  return '/api/projects/' + encodeURIComponent(c.pid) + '/covers' + tail + (qs ? '?' + qs : '');
+}
+
+let coverPatch = null;
+let coverPatchUrl = '';
+let coverSaveTimer = 0;
+let coverSaving = Promise.resolve();
+function saveCoverUi(patch) {
+  coverPatchUrl = coverUrl(state.cover, '/ui');
+  coverPatch = { ...coverPatch, ...patch };
+  clearTimeout(coverSaveTimer);
+  coverSaveTimer = setTimeout(flushCoverUi, 400);
+}
+/** PUTs run in order (each one rewrites covers.json); the returned promise settles after every pending save. */
+function flushCoverUi() {
+  clearTimeout(coverSaveTimer);
+  const data = coverPatch;
+  const url = coverPatchUrl;
+  coverPatch = null;
+  if (data) coverSaving = coverSaving.then(() => api(url, { method: 'PUT', data })).catch(err => notify(err.message, true));
+  return coverSaving;
+}
+
+async function loadCover(p, target) {
+  await flushCoverUi();
+  const id = { pid: p.id, epId: p.type === 'series' ? target.id : '' };
+  const prev = state.cover?.pid === id.pid && state.cover.epId === id.epId ? state.cover : null;
+  const data = await api(coverUrl(id));
+  const text = k => (typeof data.ui[k] === 'string' ? data.ui[k] : data.defaults[k]);
+  state.cover = {
+    ...id, defaults: data.defaults, fontKey: data.fontKey, artStyle: data.artStyle, art: data.art || [],
+    ui: { layout: data.ui.layout || 'A', ratio: data.ui.ratio || '16:9', scale: data.ui.scale || 2, title: text('title'), kicker: text('kicker'), sub: text('sub'), selected: { ...data.ui.selected } },
+    comp: { ...data.ui.comp }, // per-ratio composition saved by the server; the export applies it, so the preview must too
+    guides: typeof data.ui.guides === 'boolean' ? data.ui.guides : Boolean(prev?.guides),
+    note: prev?.note || '', generating: prev?.generating || '', error: prev?.error || '',
+  };
+  return state.cover;
+}
+
+/** Title position (titleX / titleY, % of the cover) for one ratio: repaint and save with the other composition fields. */
+function setCoverTitlePos(ratio, pos) {
+  const c = state.cover;
+  if (!c || !c.comp) return;
+  c.comp[ratio] = { ...c.comp[ratio], ...pos };
+  paintCover(ratio);
+  saveCoverUi({ comp: c.comp });
+}
+document.addEventListener('cover-title-moved', e => {
+  if (state.cover) setCoverTitlePos(e.detail.ratio, { titleX: e.detail.x, titleY: e.detail.y });
+});
+
+async function onCoverField(el) {
+  const c = state.cover;
+  if (!c) return;
+  const field = el.dataset.coverField;
+  if (field === 'note') { c.note = el.value; return; }
+  if (field === 'guides') { c.guides = el.checked; paintCovers(); saveCoverUi({ guides: c.guides }); return; }
+  if (field === 'scale') {
+    c.ui.scale = Number(el.value);
+    dialog.querySelectorAll('[data-cover-field="scale"]').forEach(s => { s.value = el.value; });
+    saveCoverUi({ scale: c.ui.scale });
+    return;
+  }
+  if (field === 'artStyle') {
+    saveCoverUi({ artStyle: el.value });
+    const p = currentProfile();
+    await loadCover(p, activeTarget(p)); // the title font follows the art style
+    paintCovers();
+    return;
+  }
+  if (field === 'layout' && !el.checked) return;
+  c.ui[field] = el.value;
+  paintCovers();
+  saveCoverUi({ [field]: el.value });
+}
+
+async function generateCover(ratio) {
+  const p = currentProfile();
+  const c = state.cover;
+  if (!p || !c) return;
+  if (!state.connection.account) return notify('Antigravity ยังไม่พร้อมใช้งาน กรุณาตรวจการเชื่อมต่อก่อน', true);
+  await flushCoverUi();
+  p.job = await api(coverUrl(c, '/art'), { method: 'POST', data: { ratio, artStyle: c.artStyle, note: c.note } });
+  c.generating = ratio;
+  c.error = '';
+  render();
+  openCoverModal(p);
+}
+
+async function coverJobDone(job) {
+  const c = state.cover;
+  if (!c) return;
+  if (job?.status === 'failed') c.error = job.error || 'วาดภาพปกไม่สำเร็จ';
+  if (!dialog.open || state.openModalKind !== 'cover') return;
+  const p = currentProfile();
+  await loadCover(p, activeTarget(p)); // the server already selected the new picture
+  openCoverModal(p);
+}
+
+/** fetch + blob instead of a plain link, so a 404 becomes a message and the button can show progress. */
+async function exportCover(ratio, btn) {
+  const c = state.cover;
+  const art = coverArt(ratio);
+  if (!c || !art) return notify('ยังไม่มีภาพปกสัดส่วน ' + ratio + ' กรุณากดสร้างภาพปกก่อน', true);
+  // everything the preview drew is passed explicitly, so the file matches the preview even if covers.json changed meanwhile
+  const url = coverUrl(c, '/export.png', {
+    ratio, scale: c.ui.scale, layout: c.ui.layout, title: c.ui.title, kicker: c.ui.kicker, sub: c.ui.sub,
+    art: art.id, fontKey: c.fontKey, comp: JSON.stringify(c.comp[ratio] || {}), guides: 0, download: '',
+  });
+  const label = btn?.innerHTML;
+  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'กำลังเรนเดอร์…'; }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'ส่งออกปกไม่สำเร็จ');
+    const blob = await res.blob();
+    const size = res.headers.get('X-Cover-Size') || '';
+    const named = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('Content-Disposition') || '');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = named ? decodeURIComponent(named[1]) : 'cover-' + ratio.replace(':', 'x') + '-' + size + '.png';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    if (c.ui.ratio !== ratio) { c.ui.ratio = ratio; saveCoverUi({ ratio }); }
+    notify('ดาวน์โหลดปก ' + ratio + ' · ' + size.replace('x', '×') + ' แล้ว');
+  } finally {
+    if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.innerHTML = label; }
+  }
+}
 
 async function handleAction(name, value, el) {
   const activeP = currentProfile();
@@ -371,6 +518,38 @@ async function handleAction(name, value, el) {
         setTimeout(() => liveSeek(0.35), 250);
       }, { once: true });
     }
+  } else if (name === 'open-cover') {
+    const p = currentProfile();
+    const target = activeTarget(p);
+    if (!target?.output) return;
+    await loadCover(p, target);
+    openCoverModal(p);
+  } else if (name === 'download-cover') {
+    const p = currentProfile();
+    const target = activeTarget(p);
+    if (!target?.output) return;
+    const c = await loadCover(p, target);
+    const ratio = [c.ui.ratio, '16:9', '9:16'].find(r => coverArt(r));
+    if (!ratio) return openCoverModal(p); // nothing drawn yet: open the cover page so the user can generate one
+    await exportCover(ratio, el);
+  } else if (name === 'cover-generate') {
+    await generateCover(value);
+  } else if (name === 'cover-export') {
+    await exportCover(value, el);
+  } else if (name === 'cover-pos-reset') {
+    setCoverTitlePos(value, { titleX: 0, titleY: 0 });
+  } else if (name === 'cover-pick-art') {
+    selectCoverArt(el.dataset.ratio, value);
+    saveCoverUi({ selected: state.cover.ui.selected });
+  } else if (name === 'cover-del-art') {
+    const c = state.cover;
+    if (!c || !confirm('ลบภาพปกนี้ใช่ไหม? ลบแล้วกู้คืนไม่ได้')) return;
+    await flushCoverUi();
+    const res = await api(coverUrl(c, '/' + encodeURIComponent(value)), { method: 'DELETE' });
+    c.art = res.art || [];
+    c.ui.selected = { ...res.ui?.selected };
+    openCoverModal(currentProfile());
+    notify('ลบภาพปกแล้ว');
   } else if (name === 'live-toggle') {
     if (livePlaying) {
       stopLivePlayback();
@@ -826,6 +1005,10 @@ document.addEventListener('input', e => {
     liveSeek(Number(el.value));
     return;
   }
+  if (el.dataset.coverField) {
+    onCoverField(el).catch(err => notify(err.message, true));
+    return;
+  }
   if (el.id === 'chat-input') { state.chatDraft = el.value; return; }
   if (el.id === 'style-search') {
     state.styleQuery = el.value;
@@ -1273,6 +1456,10 @@ setInterval(async () => {
         if (nowRunning && state.lastRenderedRunning && state.lastRenderedJobId === fresh.job?.id) {
           syncLiveProgress(fresh);
           updateLiveMetricsModal(fresh.job);
+        } else if (rp.job?.kind === 'cover-art') {
+          render(); // the cover job left no history row, so fresh.job is an older film job: never report it
+          notify('งานวาดภาพปกจบแล้ว');
+          coverJobDone(null).catch(err => notify(err.message, true));
         } else {
           render();
           notifyJobFinished(fresh.job);

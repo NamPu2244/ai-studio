@@ -19,6 +19,7 @@ export const icons = {
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   board: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M3 10h6M13 9h5M13 14h5"/>',
   download: '<path d="M12 4v12m-5-5 5 5 5-5M4 17v3h16v-3"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-10 9"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/>',
   refresh: '<path d="M20 7v5h-5m4-3a7 7 0 1 0 .2 6"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
@@ -68,6 +69,7 @@ export const state = {
   lastRenderedJobId: '',
   lastRenderedRunning: false,
   openModalKind: '',
+  cover: null,
   pollFailCount: 0,
   wizard: { type: 'standalone', preset: 'hd-2d', title: '' },
 };
@@ -331,6 +333,7 @@ export function friendlyJobTitle(job) {
   if (job.kind === 'retake-voice') return 'กำลังอัดเสียงพากย์ใหม่เฉพาะฉากที่เลือก';
   if (job.kind === 'rerender') return 'กำลังอัปเดตเสียงและเรนเดอร์วิดีโอใหม่';
   if (job.kind === 'resume') return 'กำลังทำต่อจากจุดที่บันทึกไว้';
+  if (job.kind === 'cover-art') return 'กำลังวาดภาพปกใหม่จากเนื้อเรื่องและตัวละคร';
   return 'กำลังสร้างวิดีโอของคุณ';
 }
 
@@ -352,6 +355,9 @@ export function progressStepsHtml(job) {
   } else if (job.kind === 'plan') {
     steps = ['1. อ่านไอเดีย', '2. วางฉากและจังหวะ', '3. จัดลงสตอรีบอร์ด'];
     activeIdx = job.stage === 'finishing' ? 2 : job.stage === 'planning' ? 1 : 0;
+  } else if (job.kind === 'cover-art') {
+    steps = ['1. อ่านเรื่อง & ตัวละคร', '2. AI วาดภาพปก'];
+    activeIdx = job.stage === 'agent' ? 1 : 0;
   } else if (job.kind === 'rerender') {
     steps = ['1. พากย์เสียง', '2. เรนเดอร์ภาพ', '3. ผสมเสียง'];
     activeIdx = (job.stage === 'audio' || job.stage === 'checking') ? 2 : job.stage === 'rendering' ? 1 : 0;

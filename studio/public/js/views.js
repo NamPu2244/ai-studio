@@ -28,6 +28,7 @@ export function topbar() {
       '<span class="pill ' + (p.type === 'series' ? 'series' : 'ok') + '">' + (p.type === 'series' ? 'ซีรีส์รายตอน' : 'คลิปสั้นจบในตัว') + '</span>' +
       '</div><div class="topbar-right">' +
       (target?.output ? '<a class="btn soft sm' + (running ? ' is-disabled' : '') + '" href="/api/projects/' + esc(p.id) + '/export/film.mp4' + epQuery + (epQuery ? '&' : '?') + 'download"' + (running ? ' tabindex="-1" aria-disabled="true"' : '') + '>' + ic('download') + ' ดาวน์โหลด MP4</a>' : '') +
+      (target?.output ? '<button type="button" class="btn soft sm" data-action="download-cover" title="ดาวน์โหลดปกเป็น PNG ตามที่ตั้งไว้ล่าสุด (ถ้ายังไม่มีภาพปกจะเปิดหน้าทำปก)"' + (running ? ' disabled' : '') + '>' + ic('download') + ' ดาวน์โหลดปก</button>' : '') +
       statusPill + '</div></header>';
   }
   return '<header class="topbar"><div class="topbar-left">' +
@@ -170,6 +171,7 @@ function videoStageBlock(p, target, running) {
     '</span><div><h2>' + esc(stageTitle) + '</h2><small>' + esc(metaText) + '</small></div></div>' +
     '<div class="block-actions">' +
     (target?.source?.job && !target?.source?.hybridOnly ? '<button type="button" class="btn sm ghost" data-action="open-live-preview" title="เปิดพรีวิวฉากสดแบบเลื่อนดูทีละเฟรม/ทีละช็อต"' + (running ? ' disabled' : '') + '>' + ic('play') + ' พรีวิวฉากสด</button>' : '') +
+    (out ? '<button type="button" class="btn sm ghost" data-action="open-cover" title="ทำปกคลิป 16:9 และ 9:16 จากเนื้อเรื่องและตัวละคร"' + (running ? ' disabled' : '') + '>' + ic('image') + ' ทำปก</button>' : '') +
     (out ? '<a class="btn sm ghost' + (running ? ' is-disabled' : '') + '" href="/api/projects/' + esc(p.id) + '/export/poster.jpg?' + epParam + 'download"' + (running ? ' tabindex="-1" aria-disabled="true"' : '') + '>ภาพปก</a>' : '') +
     (out?.captions ? '<a class="btn sm' + (running ? ' is-disabled' : '') + '" href="/api/projects/' + esc(p.id) + '/export/captions.srt?' + epParam + 'download"' + (running ? ' tabindex="-1" aria-disabled="true"' : '') + '>SRT</a>' : '') +
     (out ? '<a class="btn sm soft' + (running ? ' is-disabled' : '') + '" href="/api/projects/' + esc(p.id) + '/export/film.mp4?' + epParam + 'download"' + (running ? ' tabindex="-1" aria-disabled="true"' : '') + '>' + ic('download') + ' MP4</a>' : '') +
