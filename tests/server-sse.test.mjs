@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +66,29 @@ test('live server serves modular JS, CRUD APIs, SSE stream handshake, and shuts 
     assert.equal(createRes.status, 201);
     const created = await createRes.json();
     createdId = created.id;
+    assert.equal(created.audioMode, 'story');
+    const configPath = path.join(root, 'films', 'studio-' + createdId, 'studio.json');
+    const oldProject = JSON.parse(await readFile(configPath, 'utf8'));
+    delete oldProject.audioMode;
+    await writeFile(configPath, JSON.stringify(oldProject));
+    const projectUrl = baseUrl + `/api/projects/${encodeURIComponent(createdId)}`;
+    assert.equal((await fetch(projectUrl).then(res => res.json())).audioMode, 'story');
+    assert.equal(JSON.parse(await readFile(configPath, 'utf8')).audioMode, undefined);
+    const updated = await fetch(baseUrl + `/api/projects/${encodeURIComponent(createdId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Lemo-Studio': '1', Origin: baseUrl },
+      body: JSON.stringify({ audioMode: 'classic', musicPalette: 'suspense', shots: [{
+        title: 'Latch', seconds: 4, scoreBeat: 'hold', ambience: 'rain-inside',
+        foley: [{ at: .5, type: 'latch', material: 'metal', distance: 'near', accent: true }],
+      }] }),
+    });
+    assert.equal(updated.status, 200);
+    const saved = await fetch(projectUrl).then(res => res.json());
+    assert.equal(saved.audioMode, 'classic');
+    assert.equal(saved.musicPalette, 'suspense');
+    assert.equal(saved.shots[0].scoreBeat, 'hold');
+    assert.equal(saved.shots[0].ambience, 'rain-inside');
+    assert.equal(saved.shots[0].foley[0].type, 'latch');
 
     const ac = new AbortController();
     const sseRes = await fetch(baseUrl + `/api/projects/${encodeURIComponent(createdId)}/events`, {

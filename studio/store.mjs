@@ -11,6 +11,10 @@ export const durationModes = new Set(['auto', 'fixed']);
 export const pacingModes = new Set(['snappy', 'balanced', 'cinematic']);
 export const captionStyles = new Set(['kinetic', 'clean']);
 export const bgmModes = new Set(['auto', 'upload', 'none']);
+const audioModes = new Set(['classic', 'story']);
+export const normalizeAudioMode = value => value === 'classic' ? 'classic' : 'story';
+export const scoreBeats = new Set(['open', 'build', 'hold', 'reveal', 'resolve', 'mute']);
+export const ambienceTypes = new Set(['rain', 'rain-inside', 'wind', 'night', 'room', 'silence']);
 export const visualTypes = new Set(['code', 'doc', 'video', 'image']);
 export const clipAudioModes = new Set(['mute', 'sfx-duck', 'keep']);
 export const docPresets = new Set(['', 'crime', 'scandal', 'news', 'history', 'cctv', 'chat', 'redacted']);
@@ -358,8 +362,25 @@ export function cleanShots(input) {
     if (camera) row.camera = camera;
     const mood = text(s.mood, 80);
     if (mood) row.mood = mood;
+    if (scoreBeats.has(s.scoreBeat)) row.scoreBeat = s.scoreBeat;
+    if (ambienceTypes.has(s.ambience)) row.ambience = s.ambience;
     const sfx = text(s.sfx, 240);
     if (sfx) row.sfx = sfx;
+    if (Array.isArray(s.foley)) {
+      const cues = [];
+      for (const cue of s.foley.slice(0, 8)) {
+        if (!cue || typeof cue !== 'object' || typeof cue.at !== 'number' || !Number.isFinite(cue.at) || cue.at < 0 || cue.at >= 1) continue;
+        const type = text(cue.type, 48).toLowerCase();
+        if (!/^[a-z][a-z0-9_-]*$/.test(type)) continue;
+        cues.push({
+          at: cue.at, type, material: text(cue.material, 24), distance: text(cue.distance, 16),
+          ...(typeof cue.gain === 'number' && Number.isFinite(cue.gain) ? { gain: Math.max(0, Math.min(1, cue.gain)) } : {}),
+          ...(typeof cue.pan === 'number' && Number.isFinite(cue.pan) ? { pan: Math.max(-.95, Math.min(.95, cue.pan)) } : {}),
+          ...(cue.accent === true ? { accent: true } : {}),
+        });
+      }
+      if (cues.length) row.foley = cues;
+    }
     const emotion = text(s.emotion, 40);
     if (emotion) row.emotion = emotion;
     const vtype = visualTypes.has(s.visualType) ? s.visualType : 'code';
@@ -449,6 +470,7 @@ function normalizeProject(raw) {
   p.lookPreset = lookPresets.has(p.lookPreset) ? p.lookPreset : 'auto';
   p.visualMode = visualModes.has(p.visualMode) ? p.visualMode : 'code';
   p.aiEffort = aiEffortModes.has(p.aiEffort) ? p.aiEffort : 'high';
+  p.audioMode = normalizeAudioMode(p.audioMode);
   p.musicPalette = musicPaletteIds.has(p.musicPalette || '') ? (p.musicPalette || '') : '';
   p.masterStoryboardAsset = slug.test(p.masterStoryboardAsset || '') ? p.masterStoryboardAsset : '';
   p.voice = mapLegacyVoice(p.voice);
@@ -616,6 +638,7 @@ export async function createProject(input, styles = []) {
     lookPreset: lookPresets.has(input?.lookPreset) ? input.lookPreset : presetLook,
     visualMode: visualModes.has(input?.visualMode) ? input.visualMode : presetVisualMode,
     aiEffort: aiEffortModes.has(input?.aiEffort) ? input.aiEffort : 'high',
+    audioMode: normalizeAudioMode(input?.audioMode),
     musicPalette: musicPaletteIds.has(input?.musicPalette || '') ? (input.musicPalette || '') : '',
     masterStoryboardAsset: '',
     ratio,
@@ -721,6 +744,7 @@ export function updateProject(project, input, styles) {
     visualMode,
     aiEffort,
     musicPalette,
+    audioMode: audioModes.has(input.audioMode) ? input.audioMode : normalizeAudioMode(project.audioMode),
     durationMode,
     duration: Math.round(duration * 100) / 100,
     pacing,

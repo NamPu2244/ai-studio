@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import sys
+from functools import lru_cache
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 if ROOT not in sys.path:
@@ -24,8 +25,10 @@ from scipy.signal import butter, sosfilt
 from core.audio.sfx import SR, add, hp, lp, limit
 from core.audio import pluck as P
 from core.audio import sampler as S
+from core.audio import story_score
 
 
+@lru_cache(maxsize=128)
 def has_sample(inst_name):
     """Check cleanly whether an instrument's real sample library is already installed locally."""
     try:
@@ -895,20 +898,43 @@ def main():
     ap.add_argument('--style', default='')
     ap.add_argument('--palette', default='')
     ap.add_argument('--credits', default='')
+    ap.add_argument('--story', action='store_true', help='develop an original sampled phrase to the story beats')
     a = ap.parse_args()
 
-    meta = json.load(open(a.meta_json, encoding='utf-8'))
+    with open(a.meta_json, encoding='utf-8') as meta_file:
+        meta = json.load(meta_file)
     dur = max(1.0, float(meta.get('totalDuration') or 20.0))
     shots = meta.get('shots') or []
     style = a.style or meta.get('style') or ''
     explicit_pal = a.palette or meta.get('musicPalette') or ''
     palette = pick_palette(style, explicit_pal)
 
-    seed = int(hashlib.sha1(f'{style}:{palette}:{round(dur, 1)}:{len(shots)}'.encode()).hexdigest()[:8], 16)
+    if a.story and not explicit_pal and 'cozy' in style.lower():
+        palette = 'lofi_warm'
+    seed_input = f'{style}:{palette}:{round(dur, 1)}:{len(shots)}'
+    if a.story:
+        seed_input = json.dumps([style, palette, meta.get('scoreSeed') or [s.get('title') or s.get('visual') for s in shots]], ensure_ascii=False)
+    seed = int(hashlib.sha1(seed_input.encode()).hexdigest()[:8], 16)
     rng = np.random.default_rng(seed)
 
-    buf, wet, rt60 = PALETTES[palette](dur, shots, rng)
-    if float(np.sqrt(np.mean(buf ** 2))) <= 1e-6:
+    sections = story_score.story_sections(dur, shots) if a.story else []
+    silent_by_design = bool(sections) and not any(
+        beat != 'mute' and end - start > (.22 if start == 0 else .15)
+        for start, end, beat in sections
+    )
+    performance = None
+    score_mode = 'legacy'
+    if silent_by_design:
+        performance = (np.zeros((int(round(dur * SR)), 2), dtype=np.float32), 0, 0)
+        score_mode = 'mute'
+    elif a.story:
+        S.ensure(story_score.ARRANGEMENTS[palette].instruments())
+        performance = story_score.compose(palette, dur, sections, rng, first_sample, safe_note, safe_hit)
+        if performance is None:
+            raise RuntimeError(f'Sampled performance unavailable for {palette}. Install the Studio instrument pack or choose another palette.')
+        score_mode = 'story'
+    buf, wet, rt60 = performance if performance is not None else PALETTES[palette](dur, shots, rng)
+    if not a.story and float(np.sqrt(np.mean(buf ** 2))) <= 1e-6:
         print(f'studio_score: palette={palette} produced silence (missing samples), falling back to explainer pluck', file=sys.stderr, flush=True)
         buf, wet, rt60 = compose_explainer(dur, shots, rng)
 
@@ -920,7 +946,8 @@ def main():
 
     try:
         room_size = float(np.clip((float(rt60) - 0.4) / 3.0, 0.0, 1.0))
-        buf = S.room(buf, size=room_size, mix=float(wet), predelay=0.015)
+        if wet:
+            buf = S.room(buf, size=room_size, mix=float(wet), predelay=0.015)
     except Exception as e:
         print(f'studio_score: room reverb skipped: {e}', file=sys.stderr, flush=True)
 
@@ -932,6 +959,10 @@ def main():
         buf = buf * min(6.0, 0.125 / rms)
     fi = min(0.45, dur * 0.18)
     fo = min(1.35, dur * 0.25)
+    if a.story:
+        story_score.apply_story_space(buf, sections)
+        fi = min(.12, fi)
+        fo = min(.4, fo)
     buf = apply_fade(buf, fi=fi, fo=fo)
     # Stereo-linked peak limiting so L/R stereo image never shifts
     mono_env = np.maximum(np.abs(buf[:, 0]), np.abs(buf[:, 1]))
@@ -940,7 +971,7 @@ def main():
     out = (buf * gain_curve[:, None]).astype(np.float32)
 
     os.makedirs(os.path.dirname(os.path.abspath(a.out_wav)), exist_ok=True)
-    sf.write(a.out_wav, out, SR)
+    sf.write(a.out_wav, out, SR, subtype='FLOAT' if a.story else 'PCM_16')
 
     # Emit mandatory CC-BY attribution credits whenever sampled instruments were used
     if a.credits and hasattr(S, 'credits') and _USED_INSTS:
@@ -954,11 +985,13 @@ def main():
             pass
 
     print(
-        f'studio_score: palette={palette} dur={dur:.2f}s shots={len(shots)} '
+        f'studio_score: mode={score_mode} palette={palette} dur={dur:.2f}s shots={len(shots)} '
         f'(piano={has_sample("piano")} cellos={has_sample("cellos")} bass={has_sample("jazz_bass")} '
         f'marimba={has_sample("marimba")} drums={has_sample("bass_drum")})',
         flush=True,
     )
+    if sections:
+        print('studio_score: cues=' + ' '.join(f'{start:.2f}:{beat}' for start, _, beat in sections), flush=True)
 
 
 if __name__ == '__main__':

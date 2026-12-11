@@ -502,7 +502,7 @@ export async function runVisualQA(job, sourceDir, outDir, timeline, size) {
     }
   }
 
-  const hasEventsFile = preJson?.eventsCount > 0 && await stat(eventsFile).then(s => s.isFile()).catch(() => false);
+  const hasEventsFile = await stat(eventsFile).then(s => s.isFile()).catch(() => false);
   if (job.metrics) job.metrics.stages.qaMs = (job.metrics.stages.qaMs || 0) + (Date.now() - tStart);
   return {
     issues,

@@ -14,6 +14,7 @@ import tts_gemini  # noqa: E402
 import tts_elevenlabs  # noqa: E402
 import sfx  # noqa: E402
 import studio_score  # noqa: E402
+from core.audio import story_score, studio_foley  # noqa: E402
 import kinetic_overlay  # noqa: E402
 
 
@@ -45,6 +46,48 @@ class TestAudioAndOverlayPipeline(unittest.TestCase):
             buf = fn()
             self.assertGreater(len(buf), 100)
             self.assertTrue(np.all(np.isfinite(buf)))
+
+    def test_story_audio_holds_through_cuts_and_honors_music_rest(self):
+        sections = story_score.story_sections(9, [
+            {'start': 0, 'scoreBeat': 'open'},
+            {'start': 1.25},
+            {'start': 2, 'scoreBeat': 'mute'},
+            {'start': 4, 'scoreBeat': 'reveal'},
+            {'start': 6, 'scoreBeat': 'resolve'},
+        ])
+        self.assertEqual(sections, [(0, 2, 'open'), (2, 4, 'mute'), (4, 6, 'reveal'), (6, 9, 'resolve')])
+        audio = np.ones((9 * sfx.SR, 2), dtype=np.float32)
+        story_score.apply_story_space(audio, sections)
+        self.assertTrue(np.all(audio[2 * sfx.SR:4 * sfx.SR] == 0))
+        self.assertTrue(np.all(audio[5 * sfx.SR] == 1))
+
+    def test_recorded_foley_sync_and_ambient_continuity(self):
+        layered, key, counts, unavailable = studio_foley.render({
+            'events': [
+                {'t': .5, 'type': 'knock', 'material': 'wood', 'accent': True},
+                {'t': 1.72, 'type': 'unknown-cue'},
+                {'t': 2.25, 'type': 'whoosh', 'autoTransition': True},
+            ],
+        }, 3)
+        self.assertEqual(counts['recorded'], 1)
+        self.assertEqual(counts['designed'], 0)
+        self.assertEqual(unavailable, {'unknown_cue': 1})
+        self.assertIsNotNone(key)
+        peak_at = np.argmax(np.max(np.abs(key), axis=1)) / sfx.SR
+        self.assertLess(abs(peak_at - .5), 1 / 24)
+        self.assertFalse(np.any(layered[sfx.SR * 3 // 2:]))
+
+        continuous, _, _, _ = studio_foley.render({'shots': [
+            {'start': 0, 'end': 33, 'ambience': 'rain'},
+        ]}, 33)
+        across_cuts, _, counts, _ = studio_foley.render({'shots': [
+            {'start': 0, 'end': 5, 'ambience': 'rain'},
+            {'start': 5, 'end': 20},
+            {'start': 20, 'end': 33, 'ambience': 'rain'},
+        ]}, 33)
+        self.assertEqual(counts['ambience'], 1)
+        np.testing.assert_array_equal(continuous, across_cuts)
+        self.assertLess(np.corrcoef(continuous.T)[0, 1], .98)
 
     def test_studio_score_palettes_reverb_and_pluck(self):
         # Exercises S.room(buf, size=..., mix=wet, predelay=0.015) and safe_pluck across 5 diverse palettes

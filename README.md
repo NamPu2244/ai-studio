@@ -61,8 +61,10 @@ Built in [`my-styles/cozy-diorama/`](my-styles/cozy-diorama/STYLE.md) and automa
 
 ### 4. 3-Layer Cinema Audio & Multi-Key Thai Voice Hub
 - **Multi-Key Gemini TTS Rotation + Auto Local Voice Clone Fallback**: Configure up to 12 Gemini API keys in Voice Hub (masked in UI/API, passed safely via `0600` temp file) with automatic `(key × model)` rotation on `429` rate limits, incremental progress saving, and seamless fallback to local zero-shot Thai voice cloning (`clone-him`, `clone-she`, or custom reference audio via `.venv-clone`) if daily quota is exhausted. Also supports ElevenLabs and Edge TTS.
-- **12-Palette Shot-Synced Acoustic Score**: [`core/audio/studio_score.py`](core/audio/studio_score.py) composes real sampled acoustic underscores (piano, chamber strings, woodwinds, harp, percussion) synced to shot cuts and mastered with Spotify Pedalboard.
-- **Frame-Synced Foley SFX & Broadcast Muxing**: Exported `window.EV` impact cues synthesize frame-accurate Foley SFX (`core/audio/sfx.py`), mixed and normalized to **-14 LUFS / <= -1 dBTP** via [`core/render/mux.sh`](core/render/mux.sh).
+- **Story Score** is the Studio default. It develops a sampled theme through the story beats in any of 12 palettes. The storyboard controls musical rests and shifts in energy.
+- **Recorded Foley and Continuous Ambience** use the material, distance, and timing of each cue. Code animation, AI Cinema, and hybrid shots share the same mixer. The final mix targets **−14 LUFS** and **≤ −1 dBTP**. [Recording sources](core/audio/foley-recordings/bank.json) · [Mixer](core/render/mux.sh)
+- The soundtrack runs locally. On first use the sampler downloads missing free instrument packs required by the selected palette. To prepare all 12 palettes for offline use, run `sh tools/fetch.sh instruments all`. Start Studio with `LEMO_FETCH=0 npm run studio` to use only installed packs.
+- Studio applies the default on the next render of existing projects. The audio settings preserve an explicit choice of the classic mix, an uploaded music track, or a soundtrack without music.
 
 ### 5. Lean Token Pipeline & Shared Runtime Helpers
 - **Engine API Digest** ([`studio/style-digest.mjs`](studio/style-digest.mjs)): Auto-extracts compact JS export signatures from staged `./engine/*.js` files directly into the visual builder prompt to avoid redundant file reads.

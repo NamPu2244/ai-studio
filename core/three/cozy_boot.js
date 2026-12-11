@@ -134,7 +134,7 @@ export async function bootCozy({
   const evList = Array.isArray(built?.events) ? built.events : (Array.isArray(events) ? events : []);
   if (!evList.length && shots.length > 1) {
     for (let i = 1; i < shots.length; i++) {
-      evList.push({ t: Number(shots[i].start) || 0, type: 'whoosh', gain: 0.20 });
+      evList.push({ t: Number(shots[i].start) || 0, type: 'whoosh', gain: 0.20, autoTransition: true });
     }
   }
   window.DUR = totalDur;

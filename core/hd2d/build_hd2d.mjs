@@ -150,7 +150,7 @@ window.TEXTS = () => [];
 const EV = [];
 SHOTS.forEach((sh, i) => {
   if (i > 0 && sh.biome !== SHOTS[i - 1].biome) {
-    EV.push({ t: Math.max(0.05, sh.start - 0.06), type: 'whoosh', gain: 0.26 });
+    EV.push({ t: Math.max(0.05, sh.start - 0.06), type: 'whoosh', gain: 0.26, autoTransition: true });
   }
   if (sh.dialogueBox) {
     EV.push({ t: Math.max(0.05, sh.voiceStart), type: 'ding', gain: 0.36 });

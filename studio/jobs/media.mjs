@@ -1,14 +1,14 @@
 /**
  * Parallel Acoustic Score, Foley SFX, Captions, Video Rendering (with --dur skip-probe) & Float32 Audio Muxing.
  */
-import { copyFile, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { atomicJson, projectDir, ratios, stripVoiceTags } from '../store.mjs';
+import { atomicJson, normalizeAudioMode, projectDir, ratios, stripVoiceTags } from '../store.mjs';
 import { emitJobEvent, log, run, setStage, snapshot, venvPython } from './runner.mjs';
 import { checkSource, readSourceTextBundle, sortStillsNumeric } from './qa.mjs';
 
-export async function synthesizeAmbientMusic(job, timeline, outPath, style, creditsPath, paletteOverride = '') {
+export async function synthesizeAmbientMusic(job, timeline, outPath, style, creditsPath, paletteOverride = '', storyAudio = false) {
   const chosenPalette = paletteOverride || style.musicPalette || '';
   const metaFile = outPath + '.meta.json';
   await atomicJson(metaFile, {
@@ -17,24 +17,25 @@ export async function synthesizeAmbientMusic(job, timeline, outPath, style, cred
     musicPalette: chosenPalette,
   });
   const args = ['core/audio/studio_score.py', metaFile, outPath, '--style', style.slug || ''];
+  if (storyAudio) args.push('--story');
   if (chosenPalette) args.push('--palette', chosenPalette);
   if (creditsPath) args.push('--credits', creditsPath);
   await run(venvPython, args, {
-    job, timeout: 180000, onLine: line => log(job, line),
+    job, timeout: storyAudio ? 15 * 60000 : 180000, onLine: line => log(job, line),
   });
   return outPath;
 }
 
-export async function synthesizeFoleyTrack(job, sourceDir, outDir, duration, size, preExtractedEventsFile = '', timeline = null) {
+export async function synthesizeFoleyTrack(job, sourceDir, outDir, duration, size, preExtractedEventsFile = '', timeline = null, storyAudio = false, docCues = null) {
   let evFile = preExtractedEventsFile;
-  if (!evFile) {
-    const { combined } = await readSourceTextBundle(sourceDir);
-    if (/window\.EV\b/.test(combined)) {
+  if (!evFile && sourceDir) {
+    if (storyAudio || /window\.EV\b/.test((await readSourceTextBundle(sourceDir)).combined)) {
       evFile = path.join(outDir, 'events.json');
       const evRes = await run(process.execPath, ['core/render/events.mjs', sourceDir, '--size', size, '--out', evFile], {
         job, env: { ...process.env, LEMO_STUDIO_RENDER: '1' }, timeout: 45000,
       }).catch(e => {
         if (job?.cancelled) throw new Error('ยกเลิกงานแล้ว');
+        if (storyAudio) throw e;
         log(job, 'ข้ามดึง Foley events: ' + String(e.message || '').split('\n')[0]);
         return null;
       });
@@ -47,13 +48,41 @@ export async function synthesizeFoleyTrack(job, sourceDir, outDir, duration, siz
     try {
       const parsed = JSON.parse(await readFile(evFile, 'utf8'));
       events = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.ev) ? parsed.ev : []);
-    } catch { events = []; }
+    } catch (error) {
+      if (storyAudio) throw error;
+    }
   }
   const tlShots = Array.isArray(timeline?.shots) ? timeline.shots : [];
   if (!events.length && !tlShots.length) return null;
 
   const sfxWav = path.join(outDir, 'sfx.wav');
   const sfxEventsListFile = path.join(outDir, 'events-list.json');
+  if (storyAudio) {
+    const inShot = (event, shot) => event.t >= shot.start && event.t < (shot.end ?? shot.start + shot.seconds);
+    const pictureEvents = events.filter(ev => ev?.type && !ev.autoTransition && !ev.autoCue &&
+      (!tlShots.length || tlShots.some(sh => (sh.visualType || 'code') === 'code' && inShot(ev, sh))));
+    const planned = tlShots.flatMap(sh => {
+      const end = sh.end ?? sh.start + sh.seconds;
+      const timedByPicture = pictureEvents.some(ev => inShot(ev, sh));
+      if (timedByPicture || !Array.isArray(sh.foley)) return [];
+      return sh.foley.map(cue => ({ ...cue, t: sh.start + cue.at * (end - sh.start) }));
+    });
+    const docEvents = [
+      ...(docCues?.chat || []).map(t => ({ t, type: 'ding', distance: 'mid', gain: .14 })),
+      ...(docCues?.whoosh || []).map(t => ({ t, type: 'paper_rustle', material: 'paper', gain: .23 })),
+      ...(docCues?.thud || []).map(t => ({ t, type: 'knock', material: 'wood', distance: 'mid', gain: .21 })),
+    ].filter(ev => tlShots.some(sh => sh.visualType === 'doc' && !sh.foley?.length && inShot(ev, sh)));
+    const keyPath = path.join(outDir, 'sfx-priority.wav');
+    await Promise.all([rm(sfxWav, { force: true }), rm(keyPath, { force: true })]);
+    await atomicJson(sfxEventsListFile, { events: [...pictureEvents, ...planned, ...docEvents], shots: tlShots.map(sh => ({
+      start: sh.start, end: sh.end, seconds: sh.seconds, ambience: sh.ambience,
+      visual: (sh.visual || '').slice(0, 1500), visualType: sh.visualType, clipAudioMode: sh.clipAudioMode,
+    })) });
+    await run(venvPython, ['-m', 'core.audio.studio_foley', sfxEventsListFile, String(duration), sfxWav, '--key', keyPath], {
+      job, timeout: 90000, onLine: line => log(job, line),
+    });
+    return (await stat(sfxWav).catch(() => null))?.isFile() ? sfxWav : null;
+  }
   await atomicJson(sfxEventsListFile, { events, shots: tlShots.map(s => ({ start: s.start, seconds: s.seconds, mood: s.mood || '', visual: (s.visual || '').slice(0, 180) })) });
   const sfxCode = [
     'import json, re, sys, numpy as np, soundfile as sf',
@@ -188,20 +217,27 @@ export async function renderAndMux(job, project, target, style, sourceDir, outDi
   const narrationPath = voiceWav || (uploadedNarration ? path.join(home, 'assets', uploadedNarration.file) : null);
   const creditsPath = path.join(outDir, 'CREDITS');
   const targetDur = preflightDur > 0 ? preflightDur : (timeline.totalDuration || 20);
+  const audioMode = normalizeAudioMode(project.audioMode);
+  const storyAudio = audioMode === 'story';
+  const hasStoryDoc = storyAudio && tlShots.some(sh => sh.visualType === 'doc');
 
   // Start BGM & Foley SFX synthesis IN PARALLEL with Chromium video rendering to cut 15-40s off total build time!
   const tAudioStart = Date.now();
   const bgmPromise = (!uploadedMusic && project.bgmMode === 'auto')
-    ? synthesizeAmbientMusic(job, { ...timeline, totalDuration: targetDur }, path.join(outDir, 'ambient.wav'), style, creditsPath, project.musicPalette || '')
+    ? synthesizeAmbientMusic(job, { ...timeline, totalDuration: targetDur }, path.join(outDir, 'ambient.wav'), style, creditsPath, project.musicPalette || '', storyAudio)
         .catch(e => {
           if (job?.cancelled) throw new Error('ยกเลิกงานแล้ว');
+          if (storyAudio) throw e;
           log(job, 'ข้ามดนตรีประกอบอัตโนมัติ: ' + e.message);
           return null;
         })
     : Promise.resolve(uploadedMusic ? path.join(home, 'assets', uploadedMusic.file) : null);
 
-  const sfxPromise = hasCodeShots
-    ? synthesizeFoleyTrack(job, sourceDir, outDir, targetDur, size, preflightEventsFile, timeline)
+  const renderFoley = docCues => synthesizeFoleyTrack(
+    job, hasCodeShots ? sourceDir : null, outDir, targetDur, size, preflightEventsFile, timeline, storyAudio, docCues,
+  );
+  const sfxPromise = !hasStoryDoc && (hasCodeShots || storyAudio)
+    ? renderFoley(null)
     : Promise.resolve(null);
 
   let codeVideoPath = '';
@@ -248,7 +284,11 @@ export async function renderAndMux(job, project, target, style, sourceDir, outDi
     });
   })();
 
-  const [, musicPath, sfxPath] = await Promise.all([renderPromise, bgmPromise, sfxPromise]);
+  const rendered = await Promise.allSettled([renderPromise, bgmPromise, sfxPromise]);
+  const failed = rendered.find(result => result.status === 'rejected');
+  if (failed) throw failed.reason;
+  const [, musicPath, initialSfxPath] = rendered.map(result => result.value);
+  let sfxPath = initialSfxPath;
   if (job.metrics) {
     job.metrics.stages.renderMs = Date.now() - tRenderStart;
     job.metrics.stages.audioMs = Date.now() - tAudioStart;
@@ -314,7 +354,11 @@ export async function renderAndMux(job, project, target, style, sourceDir, outDi
     if (await stat(clipAudioOut).then(s => s.isFile() && s.size > 1000).catch(() => false)) {
       clipAudioPath = clipAudioOut;
     }
-    if (await stat(docCuesOut).then(s => s.isFile() && s.size > 20).catch(() => false)) {
+    const hasDocCues = await stat(docCuesOut).then(s => s.isFile() && s.size > 20).catch(() => false);
+    if (hasStoryDoc) {
+      const docCues = hasDocCues ? JSON.parse(await readFile(docCuesOut, 'utf8')) : null;
+      sfxPath = await renderFoley(docCues);
+    } else if (hasDocCues) {
       const candidateDocSfx = path.join(outDir, 'doc_sfx.wav');
       try {
         await run(venvPython, ['core/doc/doc_sound.py', docCuesOut, candidateDocSfx], { job, timeout: 60000 });
@@ -353,7 +397,8 @@ export async function renderAndMux(job, project, target, style, sourceDir, outDi
     }
     if (musicPath) {
       const idx = inputIdx++;
-      inputs.push('-stream_loop', '-1', '-i', musicPath);
+      if (project.bgmMode !== 'auto') inputs.push('-stream_loop', '-1');
+      inputs.push('-i', musicPath);
       const bgVol = narrationPath ? (project.bgmMode === 'auto' ? '0.42' : '0.24') : '0.58';
       const fadeInDur = Math.min(0.6, duration * 0.2).toFixed(2);
       const fadeOutDur = Math.min(1.35, duration * 0.25).toFixed(2);
@@ -374,6 +419,16 @@ export async function renderAndMux(job, project, target, style, sourceDir, outDi
       inputs.push('-i', sfxPath);
       filters.push(`[${idx}:a:0]aformat=sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${duration.toFixed(3)},volume=0.65[sfx]`);
       sfxLabel = '[sfx]';
+    }
+    if (storyAudio && sfxPath && bgmLabel) {
+      const keyPath = path.join(outDir, 'sfx-priority.wav');
+      if ((await stat(keyPath).catch(() => null))?.isFile()) {
+        const idx = inputIdx++;
+        inputs.push('-i', keyPath);
+        filters.push(`[${idx}:a:0]aformat=sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${duration.toFixed(3)}[fx_sc]`);
+        filters.push(`${bgmLabel}[fx_sc]sidechaincompress=threshold=0.022:ratio=2.6:attack=12:release=225:makeup=1[bgm_cued]`);
+        bgmLabel = '[bgm_cued]';
+      }
     }
     if (docSfxPath) {
       const idx = inputIdx++;
@@ -454,6 +509,7 @@ export async function renderAndMux(job, project, target, style, sourceDir, outDi
     ratio: project.ratio,
     quality: project.quality,
     bgmMode: project.bgmMode,
+    audioMode,
     musicPalette: project.musicPalette || '',
     stills: sortStillsNumeric((await readdir(path.join(outDir, 'stills')).catch(() => [])).filter(f => /\.(jpg|jpeg|png)$/i.test(f))),
   };

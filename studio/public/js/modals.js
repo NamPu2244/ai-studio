@@ -80,7 +80,14 @@ export function shotModalRowHtml(sh, i) {
       '<option value="' + k + '"' + ((sh.emotion || '') === k ? ' selected' : '') + '>' + lbl + '</option>'
     ).join('') + '</select></label>' +
     '<label class="field">มุมกล้อง (Camera)<input name="scam" value="' + esc(sh.camera || '') + '" placeholder="เช่น slow push-in"></label>' +
-    '<label class="field">เสียงประกอบ (SFX)<input name="ssfx" value="' + esc(sh.sfx || '') + '" placeholder="เช่น whoosh, click"></label></div></div>';
+    '<label class="field">เสียงประกอบ (SFX)<input name="ssfx" value="' + esc(sh.sfx || '') + '" placeholder="เช่น กลอนโลหะคลิก"></label></div>' +
+    '<div class="row-2"><label class="field">จังหวะดนตรี<select name="sscorebeat">' +
+    [['', 'อัตโนมัติ'], ['open', 'เปิดทำนอง'], ['build', 'เพิ่มแรงส่ง'], ['hold', 'เว้นจังหวะ'], ['reveal', 'เฉลย'], ['resolve', 'คลี่คลาย'], ['mute', 'พักดนตรี']].map(([id, label]) =>
+      '<option value="' + id + '"' + ((sh.scoreBeat || '') === id ? ' selected' : '') + '>' + label + '</option>').join('') +
+    '</select></label><label class="field">บรรยากาศ<select name="sambience">' +
+    [['', 'อัตโนมัติ'], ['rain', 'ฝนกลางแจ้ง'], ['rain-inside', 'ฝนจากในอาคาร'], ['wind', 'ลมกับต้นไม้'], ['night', 'กลางคืนกลางแจ้ง'], ['room', 'เสียงภายในห้อง'], ['silence', 'ไม่มีเสียงบรรยากาศ']].map(([id, label]) =>
+      '<option value="' + id + '"' + ((sh.ambience || '') === id ? ' selected' : '') + '>' + label + '</option>').join('') +
+    '</select></label></div></div>';
 }
 
 export function renumberModalShots() {
@@ -253,6 +260,9 @@ export function openExpand(kind) {
       (state.voiceMeta?.musicPalettes || [{ id: '', label: 'อัตโนมัติตามสไตล์ภาพ (Auto)' }]).map(pl =>
         '<option value="' + esc(pl.id) + '"' + ((p.musicPalette || '') === pl.id ? ' selected' : '') + '>' + esc(pl.label) + '</option>').join('') +
       '</select></label></div>' +
+      '<label class="field">ระบบเสียง Studio<select name="audioMode">' +
+      '<option value="story"' + (p.audioMode !== 'classic' ? ' selected' : '') + '>ดนตรีตามเรื่องและเอฟเฟกต์เสียงบันทึก</option>' +
+      '<option value="classic"' + (p.audioMode === 'classic' ? ' selected' : '') + '>ระบบเสียงรุ่นเดิม</option></select></label>' +
       '<label class="field" id="modal-music-wrap"' + (p.bgmMode === 'upload' ? '' : ' hidden') + '>ไฟล์ดนตรีประกอบพื้นหลัง (.mp3 / .wav)<select name="music"><option value="">เลือกไฟล์เพลง…</option>' +
       audios.map(a => '<option value="' + esc(a.id) + '"' + (p.music === a.id ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('') + '</select></label>' +
       '<label class="check"><input type="checkbox" name="captions"' + (p.captions ? ' checked' : '') + '> แสดงซับไตเติลบนวิดีโอ และส่งออกไฟล์ .srt / .vtt</label>' +

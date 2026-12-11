@@ -387,3 +387,17 @@ path = "styles/map-explainer/demo/index.html"
 precedence = "override"
 SPDX-FileCopyrightText = ["2026 Lemomo (LemoLab)", "OpenStreetMap contributors (the IN array)"]
 SPDX-License-Identifier = "MIT AND ODbL-1.0"
+
+# Studio field recordings and Foley. See bank.json for each recording and its origin.
+[[annotations]]
+path = "core/audio/foley-recordings/*.flac"
+precedence = "override"
+SPDX-FileCopyrightText = "NONE"
+SPDX-License-Identifier = "CC0-1.0"
+
+# The rain bed also includes a recording dedicated to the public domain by Ezwa.
+[[annotations]]
+path = "core/audio/foley-recordings/rain-01.flac"
+precedence = "override"
+SPDX-FileCopyrightText = "NONE"
+SPDX-License-Identifier = "CC0-1.0 AND LicenseRef-PublicDomain"

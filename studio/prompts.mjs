@@ -3,11 +3,12 @@
  * Extracted from studio/jobs.mjs to keep job orchestration focused and maintainable.
  */
 import path from 'node:path';
-import { ratios, styleFolder } from './store.mjs';
+import { normalizeAudioMode, ratios, styleFolder } from './store.mjs';
 import { buildCastContextForEpisode } from './cast-engine.mjs';
 
 const PAPER_DIORAMA = 'cozy-paper-diorama';
 const paperSpeakerRule = '- COZY PAPER DIALOGUE: Put [actor:cast-slug] in visual for the person actually speaking, or [narrator] for off-screen narration. Keep the exact spoken words in voice and the synthesis voice ID in speaker. Plan one line source per shot. For action that continues within the shot, describe meaningful card changes inside that shot (for example speak, glance, turn, walk and settle). Plan separate cues for facial reaction and dialogue, and choose props required by the story.';
+const storyAudioRule = '- Sound direction: set scoreBeat only at a musical change (open, build, hold, reveal, resolve, mute). Use a blank scoreBeat to keep the music flowing. Set ambience to rain, rain-inside, wind, night, room or silence if the environment is known. Keep the same ambience through cuts in the same acoustic space. In sfx describe the visible action and its material. For a few story-important sounds, add foley entries with at (fraction of this shot, 0 inclusive to 1 exclusive), type, material, distance and optional accent. Supported recorded examples: paper_flip, step on wood, knock on wood, impact on metal, latch, crank. Only plan sounds of actions actually seen or heard in the shot.';
 
 export function estimateTokens(str) {
   const bytes = Buffer.byteLength(String(str || ''), 'utf8');
@@ -53,6 +54,9 @@ export function compactTimelineForPrompt(timeline) {
       if (Number.isFinite(sh.voiceEnd)) row.voiceEnd = sh.voiceEnd;
       if (sh.camera) row.camera = sh.camera;
       if (sh.mood) row.mood = sh.mood;
+      if (sh.scoreBeat) row.scoreBeat = sh.scoreBeat;
+      if (sh.ambience) row.ambience = sh.ambience;
+      if (sh.foley?.length) row.foley = sh.foley;
       if (sh.sfx) row.sfx = sh.sfx;
       if (sh.speaker) row.speaker = sh.speaker;
       if (sh.visualType && sh.visualType !== 'code') row.visualType = sh.visualType;
@@ -118,6 +122,9 @@ export function buildContext(project, target, style, { includeStoryboard = true,
       if (s.speaker) row.speaker = s.speaker;
       if (s.camera) row.camera = s.camera;
       if (s.mood) row.mood = s.mood;
+      if (s.scoreBeat) row.scoreBeat = s.scoreBeat;
+      if (s.ambience) row.ambience = s.ambience;
+      if (s.foley?.length) row.foley = s.foley;
       if (s.sfx) row.sfx = s.sfx;
       if (s.visualType && s.visualType !== 'code') row.visualType = s.visualType;
       return row;
@@ -188,6 +195,7 @@ export function makePlanPrompt(project, target, style, dir, { styleDigest = '' }
     isRevisionNote,
     '- Every shot must connect smoothly to the next (Hook -> Build -> Turn -> Resonant Ending with >=1.25s visual hold on final shot).',
     '- Fill optional director fields when helpful: `camera` (e.g. "slow push-in", "overhead pan"), `mood` (e.g. "mysterious", "tense", "warm"), `sfx` (e.g. "palette knife scrape", "soft whoosh"), `speaker` (leave `""` for main project voice; only specify a secondary voice or `"none"` when switching characters/silent shots — if a series character has a bound `voiceId` in `series.activeCast`, use that exact `voiceId` or put their `slug` in `character`), `say` (phonetic pronunciation override if needed).',
+    normalizeAudioMode(project.audioMode) === 'story' ? storyAudioRule : '',
     project.type === 'series'
       ? 'LIVING CAST CONTINUITY & AUTO-UPDATE RULES (SERIES ONLY — ZERO EXTRA CALLS):\n' +
         '- Check `series.activeCast` and `series.backgroundCast` carefully BEFORE planning! Respect every character’s status as of this EP (if a character is marked `status: "dead"`, DO NOT depict them alive in the present timeline — flashback/ghost/memory only!).\n' +
@@ -218,6 +226,7 @@ export function makeSplitChapterPrompt(project, target, style, dir, { styleDiges
     '- For EACH episode in `episodes[]`, ALSO emit `characterUpdates[]` whenever a character dies (`status: "dead"` + `cause`, `location`, `how`, `killerOrSource`), gets injured/missing, gains a permanent visual mark/outfit (`visualChange`), or shifts faction/relationship IN THAT SPECIFIC EPISODE so the timeline stays episode-accurate!',
     '- Extract any foreign/fantasy proper names or special terms into `glossary[]` (e.g. `{from:"Arcanos", to:"อาคานอส"}`, `{from:"Sevan", to:"เซวาน"}`) so Thai TTS pronounces them cleanly.',
     '- End EVERY episode on a punchy comedic beat, reveal, or cliffhanger hook that makes the viewer eager for the next EP.',
+    normalizeAudioMode(project.audioMode) === 'story' ? storyAudioRule : '',
     isVertical
       ? '- Aspect ratio is 9:16 VERTICAL: design vertical-friendly framing and concise subtitles (16-24 chars).'
       : '- Aspect ratio is ' + project.ratio + ': vary camera angles across every shot.',
@@ -367,7 +376,10 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
       '  3. window.READY = true; (set ONLY after document.fonts.ready and frame 0 rendered)\n' +
       '  4. FIRST 2-SECOND HOOK & SHOT SYNC: Frame 0 MUST already display an engaging, mid-motion visual hook (NEVER fade up from empty/black!). Sync every shot cleanly to `[shot.start, shot.end]` in timeline.json with crisp medium-native transitions.\n' +
       captionRule + '\n' +
-      '  6. Export `window.TEXTS = (t) => [...]` returning active visible title/label boxes `{ id, text, x0, y0, x1, y1 }` (in viewport px; omit spoken subtitle bars or mark them `pass: true`) so automated `readcheck.mjs` can verify legibility, AND export `window.EV = [{ t, type, gain }]` for major visual impacts/transitions (valid types: whoosh, click, pop, thump, crash, creak, ding, ignite, rumble, roar, quindar, heartbeat, step, clack) so Lemo Studio synthesizes frame-synced Foley SFX!\n' +
+      '  6. Export `window.TEXTS = (t) => [...]` returning active visible title/label boxes `{ id, text, x0, y0, x1, y1 }` (in viewport px; omit spoken subtitle bars or mark them `pass: true`) so automated `readcheck.mjs` can verify legibility. ' +
+      (normalizeAudioMode(project.audioMode) === 'story'
+        ? 'Export `window.EV = [{ t, type, gain, pan, material, distance, accent }]` for audible actions at their exact time in seconds. Use paper_flip, latch, crank, step, knock or impact with an appropriate material (paper, wood, metal) and distance (near, mid, far). Set accent to true only for a story-critical sound that should briefly take priority over the music. Use whoosh only for a visible action that needs one, never as a generic cut sound.'
+        : 'Export `window.EV = [{ t, type, gain }]` for frame-synced effects (whoosh, click, pop, thump, crash, creak, ding, ignite, rumble, roar, quindar, heartbeat, step, clack).') + '\n' +
       '  7. During the final ' + timeline.outroHold + 's outro hold after the last spoken word ends, keep the closing visual alive (gentle camera drift / settling motion) so the film finishes gracefully.\n' +
       '  8. Load `/core/lib.js` and `/core/fonts/fonts.css` (includes Prompt, IBM Plex Sans Thai, Noto Sans Thai, plus Thai serif/handwritten/display OFL fonts when installed) and await `document.fonts.ready`.',
     imageAllowed

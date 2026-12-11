@@ -142,7 +142,7 @@ export async function bootHd2d({
 
   const autoEvents = Array.isArray(built?.events) && built.events.length
     ? built.events
-    : (events.length ? events : shots.slice(1).map(sh => ({ t: Math.max(0, Number(sh.start) - 0.06), type: 'whoosh', gain: 0.22 })));
+    : (events.length ? events : shots.slice(1).map(sh => ({ t: Math.max(0, Number(sh.start) - 0.06), type: 'whoosh', gain: 0.22, autoTransition: true })));
 
   window.DUR = totalDur;
   window.EV = autoEvents;

@@ -1,0 +1,473 @@
+{
+  "sampleRate": 48000,
+  "preparation": "Edited from publicly available MP3 previews on Freesound and original Ogg files on Wikimedia and OpenGameArt, and original VCSL recordings. Excerpt, resample, remove rumble, match levels, and fade Foley edges. The rain bed layers the stereo field recording with the mono public-domain rain.",
+  "sources": {
+    "paper": {
+      "creator": "keweldog",
+      "source": "https://freesound.org/people/keweldog/sounds/181774/",
+      "download": "https://cdn.freesound.org/previews/181/181774_3153523-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "step_wood": {
+      "creator": "spenceomatic",
+      "source": "https://freesound.org/people/spenceomatic/sounds/119766/",
+      "download": "https://cdn.freesound.org/previews/119/119766_2123118-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "latch": {
+      "creator": "mm4wood",
+      "source": "https://freesound.org/people/mm4wood/sounds/760626/",
+      "download": "https://cdn.freesound.org/previews/760/760626_13862037-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "metal_impact": {
+      "creator": "DeqstersLab",
+      "source": "https://freesound.org/people/DeqstersLab/sounds/767041/",
+      "download": "https://cdn.freesound.org/previews/767/767041_189858-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "wood_tap": {
+      "creator": "zembacraftworks",
+      "source": "https://freesound.org/people/zembacraftworks/sounds/427393/",
+      "download": "https://cdn.freesound.org/previews/427/427393_8617763-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "wood_knock": {
+      "creator": "Mrguff",
+      "source": "https://freesound.org/people/Mrguff/sounds/369710/",
+      "download": "https://cdn.freesound.org/previews/369/369710_2855293-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "crank": {
+      "creator": "SoundsofTheMachine",
+      "source": "https://freesound.org/people/SoundsofTheMachine/sounds/789060/",
+      "download": "https://cdn.freesound.org/previews/789/789060_7602203-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "rain": {
+      "creator": "Anya_Media",
+      "source": "https://freesound.org/people/Anya_Media/sounds/523391/",
+      "download": "https://cdn.freesound.org/previews/523/523391_2010973-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "wind": {
+      "creator": "teadrinker",
+      "source": "https://freesound.org/people/teadrinker/sounds/403050/",
+      "download": "https://cdn.freesound.org/previews/403/403050_338690-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "room": {
+      "creator": "RIFORKA",
+      "source": "https://freesound.org/people/RIFORKA/sounds/801025/",
+      "download": "https://cdn.freesound.org/previews/801/801025_16705919-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "night": {
+      "creator": "Sclolex",
+      "source": "https://freesound.org/people/Sclolex/sounds/210540/",
+      "download": "https://cdn.freesound.org/previews/210/210540_985466-hq.mp3",
+      "license": "CC0-1.0"
+    },
+    "rain_ezwa": {
+      "creator": "Ezwa",
+      "license": "PD-author",
+      "source": "https://commons.wikimedia.org/wiki/File:Rain_(1).ogg",
+      "download": "https://upload.wikimedia.org/wikipedia/commons/0/0e/Rain_%281%29.ogg"
+    },
+    "steps_outdoor": {
+      "creator": "TinyWorlds (edits of recordings from pdsounds.org)",
+      "license": "CC0-1.0",
+      "source": "https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud",
+      "download": "https://opengameart.org/sites/default/files/%5Bkdd%5DDifferentSteps_0.zip"
+    },
+    "vcs_percussion": {
+      "creator": "Versilian Studios / VCSL contributors",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VCSL",
+      "localLibrary": "core/audio/instruments/vcsl"
+    }
+  },
+  "groups": {
+    "paper": [
+      {
+        "file": "paper-01.flac",
+        "source": "paper",
+        "excerpt": [
+          0.83,
+          1.62
+        ],
+        "anchor": 0.41,
+        "sha256": "196ed0a49e0513d8d1c4ab943e12a4cfe3ae63d3d98d307c2ca024d2382c0735"
+      },
+      {
+        "file": "paper-02.flac",
+        "source": "paper",
+        "excerpt": [
+          1.59,
+          2.48
+        ],
+        "anchor": 0.4,
+        "sha256": "d14870b591dc8a9d503f8d473e2f73c862150254d345824b59aa5ecad9c37e4c"
+      },
+      {
+        "file": "paper-03.flac",
+        "source": "paper",
+        "excerpt": [
+          2.61,
+          3.25
+        ],
+        "anchor": 0.15,
+        "sha256": "b1b322a65fd814a5c33fcdf545f109075013b5d42ae4c74daafe6380c8918abe"
+      },
+      {
+        "file": "paper-04.flac",
+        "source": "paper",
+        "excerpt": [
+          3.24,
+          4.1
+        ],
+        "anchor": 0.29,
+        "sha256": "00c9102e0159031668a307e3dda3b10b4431c8532c8a946b2d8872c73054fc43"
+      }
+    ],
+    "step_wood": [
+      {
+        "file": "step_wood-01.flac",
+        "source": "step_wood",
+        "excerpt": [
+          0.96,
+          1.49
+        ],
+        "anchor": 0.13,
+        "sha256": "95841e2c71e7408e4b2ad5bf899f1ac7f5e2f993ea22c9de8c5f7c51335a0af8"
+      },
+      {
+        "file": "step_wood-02.flac",
+        "source": "step_wood",
+        "excerpt": [
+          2.14,
+          2.67
+        ],
+        "anchor": 0.11,
+        "sha256": "fa4a236a2233eb49ed254d3d8c789ff70b74fee58e32e1e2187f3fcac3cb6535"
+      },
+      {
+        "file": "step_wood-03.flac",
+        "source": "step_wood",
+        "excerpt": [
+          3.12,
+          3.68
+        ],
+        "anchor": 0.15,
+        "sha256": "4926e52d6357d08673c7eab14a9ef3c397ff07370bcb8300af19e8eb406bd26a"
+      },
+      {
+        "file": "step_wood-04.flac",
+        "source": "step_wood",
+        "excerpt": [
+          4.35,
+          4.8
+        ],
+        "anchor": 0.14,
+        "sha256": "e238fd5bbd828109574a4c06128b5fc41a3f7fe4e23da94202e78d913e2f154f"
+      },
+      {
+        "file": "step_wood-05.flac",
+        "source": "step_wood",
+        "excerpt": [
+          6.4,
+          6.94
+        ],
+        "anchor": 0.11,
+        "sha256": "d108cf8c04165d425e0fe4a13fb34f2779d8241418cc97a8021541ae6782c8c4"
+      },
+      {
+        "file": "step_wood-06.flac",
+        "source": "step_wood",
+        "excerpt": [
+          7.38,
+          8.0
+        ],
+        "anchor": 0.14,
+        "sha256": "a37437677bca97c253aa7071a1e0b28f8478abf3ddbb44a198e296e5eaa5fb8e"
+      }
+    ],
+    "latch": [
+      {
+        "file": "latch-01.flac",
+        "source": "latch",
+        "excerpt": [
+          0.27,
+          0.88
+        ],
+        "anchor": 0.12,
+        "sha256": "161adfa5570ae615e86c6df9ba720ff2695ed727fde57ffa04fd391a49fa9948"
+      },
+      {
+        "file": "latch-02.flac",
+        "source": "latch",
+        "excerpt": [
+          8.11,
+          8.69
+        ],
+        "anchor": 0.14,
+        "sha256": "a271560778f18912c6b7ac0e20be8bbf1e9d5c61221eeb0278ba7c665d80f6f5"
+      },
+      {
+        "file": "latch-03.flac",
+        "source": "latch",
+        "excerpt": [
+          25.6,
+          26.23
+        ],
+        "anchor": 0.13,
+        "sha256": "ae899542993ad8338009bf788ae67b364b8a7e20800d3249a75bc8e6b753c1e8"
+      },
+      {
+        "file": "latch-04.flac",
+        "source": "latch",
+        "excerpt": [
+          33.79,
+          34.47
+        ],
+        "anchor": 0.13,
+        "sha256": "436b371ca6378fdbf53a9cc04d8603d9dc883ae10091ec896b019c7ae6698e38"
+      }
+    ],
+    "metal_impact": [
+      {
+        "file": "metal_impact-01.flac",
+        "source": "metal_impact",
+        "excerpt": [
+          0.02,
+          1.59
+        ],
+        "anchor": 0.09,
+        "sha256": "38638e214cccb7534f089e4dcde1e56e73375486ce02a045c7e7216a1577d585"
+      }
+    ],
+    "wood_knock": [
+      {
+        "file": "wood_knock-01.flac",
+        "source": "wood_tap",
+        "excerpt": [
+          0.15,
+          1.03
+        ],
+        "anchor": 0.04,
+        "sha256": "fddded496006570b36adad26da5c5729dc983a9216d942cf3963c79012184624"
+      },
+      {
+        "file": "wood_knock-02.flac",
+        "source": "wood_knock",
+        "excerpt": [
+          0,
+          0.91
+        ],
+        "anchor": 0.01,
+        "sha256": "6244d5a4e247b4aa2839f1b9f8317ae7731c70c469e1fe122754f3afea956ba4"
+      }
+    ],
+    "crank": [
+      {
+        "file": "crank-01.flac",
+        "source": "crank",
+        "excerpt": [
+          0.27,
+          1.4
+        ],
+        "anchor": 0.16,
+        "sha256": "fd3acedc7f1c0d007e94fefcb377135751a606d33529219cd7ffcef7ad23c521"
+      },
+      {
+        "file": "crank-02.flac",
+        "source": "crank",
+        "excerpt": [
+          3.57,
+          4.88
+        ],
+        "anchor": 0.16,
+        "sha256": "de8d86a0e7769e666a43edf6bfc22c83dddcea5b7a1e8a55463f5fcb42d62799"
+      },
+      {
+        "file": "crank-03.flac",
+        "source": "crank",
+        "excerpt": [
+          5.33,
+          6.48
+        ],
+        "anchor": 0.15,
+        "sha256": "3c1fab1b648d999464a81cafd483a43eb249701c5bbec3692da767a00aa0309d"
+      }
+    ],
+    "rain": [
+      {
+        "file": "rain-01.flac",
+        "source": "rain",
+        "excerpt": [
+          22.0,
+          52.0
+        ],
+        "anchor": 0.0,
+        "sha256": "a93c4f00bf862ef576c82eb18cc0033169b3bb31211b3678ff6585d6994601a4",
+        "layers": [
+          {
+            "source": "rain_ezwa",
+            "excerpt": [
+              6.0,
+              36.0
+            ]
+          }
+        ]
+      }
+    ],
+    "wind": [
+      {
+        "file": "wind-01.flac",
+        "source": "wind",
+        "excerpt": [
+          26.0,
+          54.0
+        ],
+        "anchor": 0.0,
+        "sha256": "8f8cad3e1bafe29363d82b0cda8113987c45b1b6c2bc32d421902d4d1a132b0f"
+      }
+    ],
+    "night": [
+      {
+        "file": "night-01.flac",
+        "source": "night",
+        "excerpt": [
+          5.0,
+          32.0
+        ],
+        "anchor": 0.0,
+        "sha256": "32a9a29b99393e51e15d68d31875b02f17e7a9c0c5b980f2a700d7d902b9e32e"
+      }
+    ],
+    "room": [
+      {
+        "file": "room-01.flac",
+        "source": "room",
+        "excerpt": [
+          24.0,
+          47.0
+        ],
+        "anchor": 0.0,
+        "sha256": "9f16cbb41215accad85b51b1bd8c337cf5f11aa9a6ff3313469a05cbae041c5e"
+      }
+    ],
+    "step_gravel": [
+      {
+        "file": "step_gravel-01.flac",
+        "source": "steps_outdoor",
+        "original": "gravel.ogg",
+        "anchor": 0.1813,
+        "sha256": "1dde223012d47d16a9539365130c33de81b57cb5e27f63b84e77cf13b56d9f7b"
+      }
+    ],
+    "step_leaves": [
+      {
+        "file": "step_leaves-01.flac",
+        "source": "steps_outdoor",
+        "original": "leaves01.ogg",
+        "anchor": 0.0754,
+        "sha256": "e241de93d1495ee3e60e3ee4cc8c8f367c8e6d30908ece17932724c520eb2835"
+      },
+      {
+        "file": "step_leaves-02.flac",
+        "source": "steps_outdoor",
+        "original": "leaves02.ogg",
+        "anchor": 0.0354,
+        "sha256": "d5ecbfdfcdbc32ac026a4fe23e1c2d5143b92e4d03e4b4e497a8e1182bfac7be"
+      }
+    ],
+    "step_stone": [
+      {
+        "file": "step_stone-01.flac",
+        "source": "steps_outdoor",
+        "original": "stone01.ogg",
+        "anchor": 0.0533,
+        "sha256": "82a97079a91ba91a7d8711d1c696487a9ae57f3d8d2e26c381241e99ee6cdaad"
+      }
+    ],
+    "step_mud": [
+      {
+        "file": "step_mud-01.flac",
+        "source": "steps_outdoor",
+        "original": "mud02.ogg",
+        "anchor": 0.0255,
+        "sha256": "d3dbb4c59805c9c0e3f7dd79537c808953fd5695c3ae32f55aec8a0012625904"
+      }
+    ],
+    "ding": [
+      {
+        "file": "ding-01.flac",
+        "source": "vcs_percussion",
+        "original": "Glockenspiel/glock_soft_G5_01.flac",
+        "anchor": 0.005,
+        "sha256": "7045fac561790f57495c0846efb3ff0537a09bc66d790fdee70718236be278fb"
+      },
+      {
+        "file": "ding-02.flac",
+        "source": "vcs_percussion",
+        "original": "Glockenspiel/glock_medium_G5_01.flac",
+        "anchor": 0.005,
+        "sha256": "46e2a3b522e687e3c1dbda158eb9495e85a5585f251432817bb236c5533fe1a9"
+      },
+      {
+        "file": "ding-03.flac",
+        "source": "vcs_percussion",
+        "original": "Glockenspiel/glock_loud_G5_01.flac",
+        "anchor": 0.0,
+        "sha256": "4a46fbe25d964842c89bc492cc7ed3611022d16c6642d1c8cf87610b27c95a90"
+      }
+    ],
+    "chime": [
+      {
+        "file": "chime-01.flac",
+        "source": "vcs_percussion",
+        "original": "Hand Chimes/sus_A4_r01_main.flac",
+        "anchor": 0.005,
+        "sha256": "7e9eefd801690e254ee5f8440fd3a839544614b322f5fe6562193cec25c242fe"
+      },
+      {
+        "file": "chime-02.flac",
+        "source": "vcs_percussion",
+        "original": "Hand Chimes/sus_D5_r01_main.flac",
+        "anchor": 0.005,
+        "sha256": "4816ac296f01fc6b6e36624f57b8efaddd4ab47bc978366055ed781924372dd3"
+      },
+      {
+        "file": "chime-03.flac",
+        "source": "vcs_percussion",
+        "original": "Hand Chimes/sus_E5_r01_main.flac",
+        "anchor": 0.005,
+        "sha256": "5538b89f1817e4ac441c5a5c78889d0e8f25b52e7ada153dae33da3934320b58"
+      }
+    ],
+    "bell": [
+      {
+        "file": "bell-01.flac",
+        "source": "vcs_percussion",
+        "original": "Hand Bells, Nepalese/HB_1.flac",
+        "anchor": 0.0,
+        "sha256": "51d85e59d0f244edb8197fc8b3ae7da954716796716841e575f37d3e7fffdc14"
+      },
+      {
+        "file": "bell-02.flac",
+        "source": "vcs_percussion",
+        "original": "Hand Bells, Nepalese/HB_2.flac",
+        "anchor": 0.0,
+        "sha256": "7810a2ec4d64f679a9a549bf1aeb70b05ef24407e9b39c0b0a0992e9d8ecfd0e"
+      },
+      {
+        "file": "bell-03.flac",
+        "source": "vcs_percussion",
+        "original": "Hand Bells, Nepalese/HB_3.flac",
+        "anchor": 0.0,
+        "sha256": "b7daac86c65d5b6aaee119cacdfcc8d3c351902cee222e191532328eceb68988"
+      }
+    ]
+  }
+}

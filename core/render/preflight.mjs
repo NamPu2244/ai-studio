@@ -5,6 +5,7 @@
 //     [--times 1.2,4.5,8.9] [--thai-cps 12] [--latin-cps 15] [--cjk-cps 4.5] [--step 0.04] [--json-out <file>]
 import fs from 'node:fs';
 import path from 'node:path';
+import { readAudioCues } from './audio-cues.mjs';
 import { openDemo, closeServer, requireDemo, takeSize, GL_LOST_HELP, glLost } from './page.mjs';
 
 const args = process.argv.slice(2);
@@ -54,28 +55,14 @@ const result = {
 
 try {
   // 1. Inspect runtime exports (window.DUR, window.EV, window.TEXTS)
-  const meta = await page.evaluate(() => {
-    const rawEv = Array.isArray(window.EV) ? window.EV : [];
-    const safeEv = rawEv.filter(x => x && typeof x === 'object').map(x => ({
-      t: Number(x.t),
-      type: String(x.type ?? x.kind ?? x.name ?? x.sfx ?? 'whoosh'),
-      ...(x.gain !== undefined ? { gain: Number(x.gain) } : {}),
-      ...(x.pan !== undefined ? { pan: Number(x.pan) } : {}),
-    })).filter(x => Number.isFinite(x.t));
-    return {
-      dur: Number.isFinite(Number(window.DUR)) ? Number(window.DUR) : 0,
-      hasTexts: typeof window.TEXTS === 'function',
-      hasEv: Array.isArray(window.EV),
-      ev: safeEv,
-    };
-  });
+  const meta = await page.evaluate(readAudioCues);
 
   result.dur = meta.dur;
   result.hasTexts = meta.hasTexts;
   result.hasEv = meta.hasEv;
   result.eventsCount = meta.ev.length;
 
-  if (eventsOut && meta.ev.length) {
+  if (eventsOut) {
     fs.mkdirSync(path.dirname(path.resolve(eventsOut)), { recursive: true });
     fs.writeFileSync(eventsOut, JSON.stringify({ dur: meta.dur, ev: meta.ev }));
   }

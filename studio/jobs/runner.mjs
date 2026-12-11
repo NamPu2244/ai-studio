@@ -111,7 +111,7 @@ export function run(file, args, options = {}) {
     const child = spawn(file, args, {
       cwd, env, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
-    if (job) job.child = child;
+    if (job) (job.children ??= new Set()).add(child);
     let stdout = '', stderr = '', timedOut = false, stalled = false;
     let lastBeat = Date.now();
     const timer = setTimeout(() => {
@@ -150,13 +150,13 @@ export function run(file, args, options = {}) {
     child.once('error', e => {
       clearTimeout(timer);
       if (stallTimer) clearInterval(stallTimer);
-      if (job) job.child = null;
+      job?.children?.delete(child);
       reject(e);
     });
     child.once('close', code => {
       clearTimeout(timer);
       if (stallTimer) clearInterval(stallTimer);
-      if (job) job.child = null;
+      job?.children?.delete(child);
       if (job?.cancelled) return reject(new Error('ยกเลิกงานแล้ว'));
       if (stalled) return reject(new Error('AI หยุดตอบสนองนานเกินกำหนด (stalled)'));
       if (timedOut) return reject(new Error('การทำงานใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง'));

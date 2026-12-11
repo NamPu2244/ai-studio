@@ -152,6 +152,7 @@ function videoStageBlock(p, target, running) {
     (out.pacing && out.pacing !== (p.pacing || 'balanced')) ||
     (out.captionStyle && out.captionStyle !== (p.captionStyle || 'kinetic')) ||
     (out.bgmMode && out.bgmMode !== p.bgmMode) ||
+    ((out.audioMode || 'classic') !== (p.audioMode || 'story')) ||
     ((out.musicPalette || '') !== (p.musicPalette || '')) ||
     (out.fps && Number(out.fps) !== Number(p.fps)) ||
     out.revision !== p.revision
@@ -406,6 +407,9 @@ function voiceBlock(p, target, running) {
         : '') +
     (canRerender ? '<button type="button" class="btn sm" data-action="rerender">' + ic('refresh') + ' เรนเดอร์เสียงนี้</button>' : '') +
     '</div>' +
+    '<div class="bgm-row"><select data-profile-field="audioMode" aria-label="ระบบเสียง Studio"' + (running ? ' disabled' : '') + '>' +
+    '<option value="story"' + (p.audioMode !== 'classic' ? ' selected' : '') + '>ดนตรีตามเรื่องและเอฟเฟกต์เสียงบันทึก</option>' +
+    '<option value="classic"' + (p.audioMode === 'classic' ? ' selected' : '') + '>ระบบเสียงรุ่นเดิม</option></select></div>' +
     (bgmMode === 'auto' && palettes.length > 1
       ? '<div class="bgm-row"><select data-profile-field="musicPalette" aria-label="แนวดนตรีอะคูสติก"' + (running ? ' disabled' : '') + '>' +
         palettes.map(pl => '<option value="' + esc(pl.id) + '"' + ((p.musicPalette || '') === pl.id ? ' selected' : '') + '>แนวเพลง: ' + esc(pl.label) + '</option>').join('') +

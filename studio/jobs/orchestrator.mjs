@@ -7,7 +7,7 @@ import path from 'node:path';
 import {
   allVoices, atomicJson, cleanGlossary, cleanShots, findStyle,
   isSynthVoiceId, makeEpisode, persist, problem, projectDir, ratios,
-  readStudioSettings, shotsDuration, targetOf, text,
+  readStudioSettings, shotsDuration, targetOf, text, scoreBeats, ambienceTypes,
 } from '../store.mjs';
 import { applyCastVoiceBindings, applyCharacterUpdates } from '../cast-engine.mjs';
 import {
@@ -96,7 +96,21 @@ export const PLAN_JSON_SCHEMA = {
           emotion: { type: 'string' },
           camera: { type: 'string' },
           mood: { type: 'string' },
+          scoreBeat: { type: 'string', enum: ['', ...scoreBeats] },
+          ambience: { type: 'string', enum: ['', ...ambienceTypes] },
           sfx: { type: 'string' },
+          foley: {
+            type: 'array', maxItems: 8,
+            items: {
+              type: 'object', required: ['at', 'type'],
+              properties: {
+                at: { type: 'number', minimum: 0, exclusiveMaximum: 1 }, type: { type: 'string' },
+                material: { type: 'string' }, distance: { type: 'string', enum: ['near', 'mid', 'far'] },
+                gain: { type: 'number', minimum: 0, maximum: 1 },
+                pan: { type: 'number', minimum: -.95, maximum: .95 }, accent: { type: 'boolean' },
+              },
+            },
+          },
           visualType: { type: 'string' },
           docPreset: { type: 'string' },
         },
@@ -204,6 +218,9 @@ async function readGeneratedShots(dir, fallbackReply = '', pacing = PACING_PROFI
         docPreset: prev.docPreset,
         videoPrompt: prev.videoPrompt,
         emotion: prev.emotion,
+        scoreBeat: prev.scoreBeat,
+        ambience: prev.ambience,
+        foley: prev.foley,
       } : {}),
       ...s,
       seconds: round2(sec),
@@ -1013,7 +1030,7 @@ export async function startJob(project, styles, { kind = 'plan', message = '', e
     shotIndex: Number.isInteger(Number(shotIndex)) ? Number(shotIndex) : null,
     shotNote: text(note, 1000),
     statusText: initStatus,
-    log: [initStatus], error: '', startedAt: new Date(startedMs).toISOString(), endedAt: null, cancelled: false, child: null, qa: null,
+    log: [initStatus], error: '', startedAt: new Date(startedMs).toISOString(), endedAt: null, cancelled: false, qa: null,
     metrics: { totalMs: 0, stages: {}, aiCalls: [] },
   };
   active.set(project.id, job);
@@ -1081,9 +1098,11 @@ export function cancel(id) {
   job.stage = 'canceling';
   job.statusText = 'กำลังหยุดการทำงาน…';
   emitJobEvent(id, { type: 'job', job: snapshot(job) }, true);
-  const child = job.child;
-  stop(child);
-  const timer = setTimeout(() => stop(child, 'SIGKILL'), 4500);
+  const children = [...(job.children ?? [])];
+  for (const child of children) stop(child);
+  const timer = setTimeout(() => {
+    for (const child of children) stop(child, 'SIGKILL');
+  }, 4500);
   timer.unref();
   return snapshot(job);
 }

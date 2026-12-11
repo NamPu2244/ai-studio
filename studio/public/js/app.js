@@ -1094,6 +1094,7 @@ document.addEventListener('submit', async e => {
       await saveProfilePatch({
         voice: fd.get('voice'),
         voiceStyle,
+        audioMode: String(fd.get('audioMode') || 'story'),
         bgmMode: fd.get('bgmMode') || 'auto',
         musicPalette: String(fd.get('musicPalette') || ''),
         captionStyle: fd.get('captionStyle') || 'kinetic',
@@ -1198,6 +1199,9 @@ document.addEventListener('submit', async e => {
       notify('หั่นแผ่น Storyboard (' + res.cols + '×' + res.rows + ') ใส่ ' + res.sliced + ' ฉากเรียบร้อย! กดสร้างวิดีโอได้เลย (0 เครดิต Flow)');
     } else if (kind === 'save-storyboard') {
       const rows = [...form.querySelectorAll('.modal-shot-row')];
+      const profile = currentProfile();
+      const previousShots = profile.type === 'series' ? currentEpisode(profile)?.shots : profile.shots;
+      const foleyByShot = new Map((previousShots || []).map(sh => [sh.id, sh.foley]));
       const shots = rows.map(row => {
         const obj = {
           title: row.querySelector('[name="stitle"]').value,
@@ -1209,6 +1213,9 @@ document.addEventListener('submit', async e => {
           emotion: row.querySelector('[name="semo"]')?.value || '',
           camera: row.querySelector('[name="scam"]').value,
           mood: row.dataset.shotMood || '',
+          scoreBeat: row.querySelector('[name="sscorebeat"]').value,
+          ambience: row.querySelector('[name="sambience"]').value,
+          foley: foleyByShot.get(row.dataset.shotId),
           sfx: row.querySelector('[name="ssfx"]').value,
           visualType: row.dataset.vtype || 'code',
           clipAsset: row.dataset.clipAsset || '',

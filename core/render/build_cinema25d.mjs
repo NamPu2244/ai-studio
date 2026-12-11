@@ -135,17 +135,17 @@ for (let i = 0; i < gimg.data.length; i += 4) {
 }
 gctx.putImageData(gimg, 0, 0);
 
-// Export synced Foley SFX cues for core/audio/sfx.py
+// The classic mix can use these editorial effects. The Studio story mix uses directed Foley.
 const EV = [];
 DATA.shots.forEach((sh, i) => {
   if (i === 0) {
-    EV.push({ t: 0.04, type: 'thump', gain: 0.38 });
+    EV.push({ t: 0.04, type: 'thump', gain: 0.38, autoCue: true });
   } else {
-    const transType = sh.trans === 'flash-zoom' ? 'thump' : (sh.trans === 'dissolve' ? 'whoosh' : 'whoosh');
-    EV.push({ t: Math.max(0.05, sh.start - 0.08), type: transType, gain: sh.trans === 'flash-zoom' ? 0.52 : 0.34 });
+    const flash = sh.trans === 'flash-zoom';
+    EV.push({ t: Math.max(0.05, sh.start - 0.08), type: flash ? 'thump' : 'whoosh', gain: flash ? 0.52 : 0.34, autoCue: true });
   }
   if (sh.move === 'crash-zoom') {
-    EV.push({ t: sh.start + 0.25, type: 'pop', gain: 0.36 });
+    EV.push({ t: sh.start + 0.25, type: 'pop', gain: 0.36, autoCue: true });
   }
 });
 window.EV = EV;
