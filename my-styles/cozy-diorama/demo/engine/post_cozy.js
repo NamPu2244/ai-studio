@@ -1,5 +1,6 @@
-// Cozy Painted Diorama post-processing chain:
-// scene -> (MSAA + depth) -> cutout-safe GTAO -> HD-2D tilt-shift + physical DoF -> HDR knee -> bloom -> warm grade + subtle paper grain -> ACES tone mapping
+// Cozy Painted Diorama post-processing chain v2:
+// scene -> (MSAA + depth) -> cutout-safe GTAO -> HD-2D tilt-shift + physical DoF -> HDR knee -> bloom
+// -> dreamy warm halation + Ghibli split-toning (cool lavender shadows / warm cream highlights) + paper tooth -> ACES tone mapping
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
@@ -166,13 +167,20 @@ const cozyGradeShader = {
     contrast: { value: 0.10 },
     sat: { value: 1.06 },
     grainAmt: { value: 0.018 },
+    halation: { value: 0.16 },
+    shadowTint: { value: new THREE.Color('#7f7aa8') },
+    highlightTint: { value: new THREE.Color('#fff3dc') },
+    splitAmt: { value: 0.18 },
+    transAmt: { value: 0.0 },
+    transColor: { value: new THREE.Color('#1a1624') },
     res: { value: new THREE.Vector2(1920, 1080) }
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
   fragmentShader: `
     varying vec2 vUv;
     uniform sampler2D tDiffuse;
-    uniform float amt, fade, warm, contrast, sat, grainAmt;
+    uniform float amt, fade, warm, contrast, sat, grainAmt, halation, splitAmt, transAmt;
+    uniform vec3 shadowTint, highlightTint, transColor;
     uniform vec2 res;
     float hash21(vec2 p) {
       p = fract(p * vec2(234.34, 435.345));
@@ -181,19 +189,51 @@ const cozyGradeShader = {
     }
     void main(){
       vec4 c = texture2D(tDiffuse, vUv);
+
+      // Dreamy filmic warm halation around bright lanterns/windows (zero extra pass!)
+      if (halation > 0.001) {
+        vec2 px = 3.2 / max(res, vec2(1.0));
+        vec3 hSum = vec3(0.0);
+        hSum += max(texture2D(tDiffuse, vUv + vec2( px.x,  px.y)).rgb - 0.85, 0.0);
+        hSum += max(texture2D(tDiffuse, vUv + vec2(-px.x,  px.y)).rgb - 0.85, 0.0);
+        hSum += max(texture2D(tDiffuse, vUv + vec2( px.x, -px.y)).rgb - 0.85, 0.0);
+        hSum += max(texture2D(tDiffuse, vUv + vec2(-px.x, -px.y)).rgb - 0.85, 0.0);
+        hSum += max(texture2D(tDiffuse, vUv + vec2( 2.2*px.x, 0.0)).rgb - 0.90, 0.0);
+        hSum += max(texture2D(tDiffuse, vUv + vec2(-2.2*px.x, 0.0)).rgb - 0.90, 0.0);
+        hSum *= 0.1667;
+        c.rgb += hSum * vec3(1.12, 0.72, 0.42) * halation;
+      }
+
       vec2 d = vUv - .5; d.x *= 1.18;
       float v = 1. - amt * smoothstep(.28, .88, length(d));
       c.rgb *= v * fade;
       c.rgb *= mix(vec3(1.), vec3(1.06, 1.00, .91), warm);
+
+      // Ghibli/Pixar split-toning: cool lavender shadows + warm golden-cream highlights
+      float luma = dot(c.rgb, vec3(.2126, .7152, .0722));
+      if (splitAmt > 0.001) {
+        float shMask = (1.0 - smoothstep(0.04, 0.42, luma)) * splitAmt;
+        float hiMask = smoothstep(0.48, 1.15, luma) * (splitAmt * 0.75);
+        c.rgb = mix(c.rgb, c.rgb * mix(vec3(1.0), shadowTint * 1.18, 0.65), shMask);
+        c.rgb = mix(c.rgb, c.rgb * highlightTint, hiMask);
+      }
+
       float l = dot(c.rgb, vec3(.2126, .7152, .0722));
       c.rgb = mix(vec3(l), c.rgb, sat);
       c.rgb = c.rgb * (1. + contrast) / (1. + contrast * c.rgb / (c.rgb + .65));
+
       // Delicate static paper tooth (never flickers!)
       if (grainAmt > 0.) {
         float g1 = hash21(floor(vUv * res * 0.5)) - 0.5;
         float g2 = hash21(floor(vUv * res * 0.25) + 17.3) - 0.5;
         c.rgb += (g1 * 0.65 + g2 * 0.35) * grainAmt;
       }
+
+      // Smooth warm/twilight transition curtain between shots
+      if (transAmt > 0.001) {
+        c.rgb = mix(c.rgb, transColor, clamp(transAmt, 0.0, 1.0));
+      }
+
       gl_FragColor = vec4(max(c.rgb, vec3(0.)), c.a);
     }`
 };
@@ -217,6 +257,10 @@ export function makeCozyPost(renderer, scene, camera, w, h, o = {}) {
   if (o.sat != null) vig.uniforms.sat.value = o.sat;
   if (o.contrast != null) vig.uniforms.contrast.value = o.contrast;
   if (o.grainAmt != null) vig.uniforms.grainAmt.value = o.grainAmt;
+  if (o.halation != null) vig.uniforms.halation.value = o.halation;
+  if (o.splitAmt != null) vig.uniforms.splitAmt.value = o.splitAmt;
+  if (o.shadowTint) vig.uniforms.shadowTint.value.set(o.shadowTint);
+  if (o.highlightTint) vig.uniforms.highlightTint.value.set(o.highlightTint);
   const out = new OutputPass();
   composer.addPass(dof);
   composer.addPass(bloom);
@@ -233,5 +277,11 @@ export function makeCozyPost(renderer, scene, camera, w, h, o = {}) {
     dof.tiltC = sy;
   }
 
-  return { composer, dof, bloom, vig, focusOn };
+  // Helper: smooth shot-to-shot warm/twilight transition fade (0 = clear, 1 = full curtain)
+  function setTransition(amount = 0, hexColor = null) {
+    vig.uniforms.transAmt.value = Math.max(0, Math.min(1, amount));
+    if (hexColor) vig.uniforms.transColor.value.set(hexColor);
+  }
+
+  return { composer, dof, bloom, vig, focusOn, setTransition };
 }

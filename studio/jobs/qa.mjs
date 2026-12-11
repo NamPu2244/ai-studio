@@ -1,7 +1,7 @@
 /**
  * Style Engine Staging, Source Recovery, Modular File Verification & Unified Single-Browser Pre-Flight QA.
  */
-import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { films, projectDir, root, styleFolder } from '../store.mjs';
 import { parseCastRigSlugs } from '../cast-engine.mjs';
@@ -104,9 +104,13 @@ export async function stageAssets(project, dir) {
   }
 }
 
-export async function stagePreviousSource(project, prevSourceJob, dir, { prevStyle = null, styleKey = null, expectedEngineFiles = [] } = {}) {
+export async function stagePreviousSource(project, prevSourceJob, dir, {
+  prevStyle = null, styleKey = null, expectedEngineFiles = [], previousVisualRevision = '',
+  visualRevision = '', keepStagedCast = false,
+} = {}) {
   if (!prevSourceJob) return false;
   if (prevStyle && styleKey && prevStyle !== styleKey) return false;
+  if (visualRevision && previousVisualRevision !== visualRevision) return false;
   const prevDir = path.join(projectDir(project.id), 'runs', prevSourceJob, 'source');
   const prevIndex = await lstat(path.join(prevDir, 'index.html')).catch(() => null);
   if (!prevIndex?.isFile()) return false;
@@ -118,6 +122,7 @@ export async function stagePreviousSource(project, prevSourceJob, dir, { prevSty
   }
   for (const entry of await readdir(prevDir, { withFileTypes: true })) {
     if (['assets', 'engine', 'timeline.json', 'shots.json', '.plan-schema.json'].includes(entry.name) || entry.isSymbolicLink()) continue;
+    if (keepStagedCast && entry.name === 'cast.js') continue;
     await cp(path.join(prevDir, entry.name), path.join(dir, entry.name), { recursive: true });
   }
   return true;
@@ -170,7 +175,7 @@ export async function persistSeriesCastRig(project, sourceDir, styleKey = '') {
 
 export async function renderCastPortraits(job, project, style, { sourceDir = '', forceSlugs = null } = {}) {
   const chars = project.series?.characters || [];
-  if (!chars.length) return { rendered: 0, updatedCharacters: chars };
+  if (!chars.length) return { rendered: 0, reused: 0, updatedCharacters: chars };
   const styleKey = style?.key || project.style || 'default';
   const castDir = seriesCastDir(project.id, styleKey);
   const portraitsDir = path.join(castDir, 'portraits');
@@ -182,6 +187,7 @@ export async function renderCastPortraits(job, project, style, { sourceDir = '',
 
   const forceSet = Array.isArray(forceSlugs) ? new Set(forceSlugs) : null;
   const todo = [];
+  let reused = 0;
   for (const ch of chars) {
     if (forceSet && !forceSet.has(ch.slug)) continue;
     const latestVar = ch.variants?.length ? ch.variants[ch.variants.length - 1].id : 'default';
@@ -189,6 +195,7 @@ export async function renderCastPortraits(job, project, style, { sourceDir = '',
     const pFile = existingP?.file ? path.join(portraitsDir, existingP.file) : '';
     const hasFile = pFile && await lstat(pFile).then(s => s.isFile() && s.size > 500).catch(() => false);
     if (!forceSet && hasFile && existingP.variant === latestVar && existingP.source?.startsWith('code')) {
+      reused++;
       continue;
     }
     todo.push({
@@ -200,40 +207,36 @@ export async function renderCastPortraits(job, project, style, { sourceDir = '',
       variants: (ch.variants || []).map(v => v.id),
     });
   }
-  if (!todo.length) return { rendered: 0, updatedCharacters: chars };
-
-  const charsTmp = path.join(portraitsDir, '.chars-tmp-' + Date.now() + '.json');
-  await writeFile(charsTmp, JSON.stringify(todo));
+  if (!todo.length) return { rendered: 0, reused, updatedCharacters: chars };
   const engineDir = sourceDir && await lstat(path.join(sourceDir, 'engine')).then(s => s.isDirectory()).catch(() => false)
     ? path.join(sourceDir, 'engine')
     : '';
 
-  const cmdArgs = [
-    path.join(root, 'core', 'render', 'cast_portraits.mjs'),
-    castFile,
-    '--out', portraitsDir,
-    '--chars', charsTmp,
-    '--style', style?.slug || styleKey,
-    '--size', '512x512',
-  ];
-  if (engineDir) cmdArgs.push('--engine', engineDir);
-
-  let parsed = null;
+  const stagingDir = await mkdtemp(path.join(portraitsDir, '.render-'));
+  const bySlug = new Map();
   try {
-    const out = await run(job, process.execPath, cmdArgs, {
-      timeoutMs: 90000,
-      env: { LEMO_STUDIO_RENDER: '1' },
+    const charsTmp = path.join(stagingDir, 'characters.json');
+    await writeFile(charsTmp, JSON.stringify(todo));
+    const cmdArgs = [
+      path.join(root, 'core', 'render', 'cast_portraits.mjs'), castFile,
+      '--out', stagingDir, '--chars', charsTmp, '--style', style?.slug || styleKey, '--size', '512x512',
+    ];
+    if (engineDir) cmdArgs.push('--engine', engineDir);
+    const out = await run(process.execPath, cmdArgs, {
+      job, timeout: 90000, env: { ...process.env, LEMO_STUDIO_RENDER: '1' },
     });
-    const lastLine = String(out.stdout || '').trim().split('\n').pop() || '';
-    parsed = JSON.parse(lastLine);
+    const { results } = JSON.parse(out.stdout.trim().split('\n').pop());
+    for (const hit of results) {
+      if (!hit.source?.startsWith('code') || path.basename(hit.file) !== hit.file) continue;
+      await rename(path.join(stagingDir, hit.file), path.join(portraitsDir, hit.file));
+      bySlug.set(hit.slug, hit);
+    }
   } catch (e) {
-    if (job) log(job, 'ข้ามการเรนเดอร์พอร์ตเทรตตัวละครชั่วคราว: ' + String(e?.message || e).slice(0, 160));
-    return { rendered: 0, updatedCharacters: chars };
+    if (job?.cancelled) throw e;
+    if (job) log(job, 'เรนเดอร์พอร์ตเทรตไม่ครบ: ' + String(e?.message || e).slice(0, 160));
   } finally {
-    await rm(charsTmp, { force: true }).catch(() => {});
+    await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
   }
-
-  const bySlug = new Map((parsed?.results || []).map(r => [r.slug, r]));
   const now = new Date().toISOString();
   let rendered = 0;
   const updatedCharacters = chars.map(ch => {
@@ -255,7 +258,7 @@ export async function renderCastPortraits(job, project, style, { sourceDir = '',
     };
   });
   if (job && rendered) log(job, `เรนเดอร์ภาพพอร์ตเทรตตัวละครเสร็จ ${rendered} ตัว (${style?.name || styleKey})`);
-  return { rendered, updatedCharacters };
+  return { rendered, reused, updatedCharacters };
 }
 
 export async function recoverMisplacedFile(project, sourcePath, fileName, startedMs) {

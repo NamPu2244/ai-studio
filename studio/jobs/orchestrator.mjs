@@ -473,12 +473,13 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     }
 
     setStage(job, 'finishing', 82, 'กำลังเรนเดอร์ภาพพอร์ตเทรตจากโค้ดจริง (512×512)…', 'cast_portraits.mjs');
-    const { rendered, updatedCharacters } = await renderCastPortraits(job, working, style, {
+    const { rendered, reused, updatedCharacters } = await renderCastPortraits(job, working, style, {
       sourceDir: sourcePath,
       forceSlugs: forceRebuild ? chars.map(c => c.slug) : null,
     });
     working.series.characters = updatedCharacters;
-    const doneMsg = `✨ สร้างโค้ดตัวละคร (cast.js · ${style.name}) และเรนเดอร์ภาพพอร์ตเทรตเรียบร้อย (${rendered || chars.length} ตัว) — เปิดดูในหน้าต่าง "ตัวละคร & โลกเรื่อง" ได้เลยครับ`;
+    const portraitCount = rendered + reused;
+    const doneMsg = `โค้ดตัวละคร ${style.name} พร้อมใช้งาน รอบนี้ตรวจพบภาพอ้างอิงจากโค้ด ${portraitCount}/${chars.length} ตัวในหน้าต่าง "ตัวละคร & โลกเรื่อง"`;
     target.messages = [...(target.messages || []), {
       id: randomUUID(), role: 'assistant', kind: 'cast', text: doneMsg, jobId: job.id, at: new Date().toISOString(),
     }].slice(-60);
@@ -583,7 +584,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     }
     job.qa = { passed: qa.issues.length === 0, issues: qa.issues, stills: qa.stills };
     job.metrics.stages.visualMs = Date.now() - tVisual;
-    target.source = { job: job.id, revision: working.revision };
+    target.source = { ...target.source, job: job.id, revision: working.revision };
     target.output = await renderAndMux(job, working, target, style, sourcePath, outDir, voiceWav, timeline, {
       preflightDur: qa.dur || timeline.totalDuration || 0,
       preflightEventsFile: qa.eventsFile || '',
@@ -633,7 +634,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     if (await lstat(prevStillsDir).then(s => s.isDirectory()).catch(() => false)) {
       await cp(prevStillsDir, path.join(outDir, 'stills'), { recursive: true }).catch(() => {});
     }
-    target.source = { job: job.id, revision: working.revision };
+    target.source = { ...target.source, job: job.id, revision: working.revision };
     target.output = await renderAndMux(job, working, target, style, sourcePath, outDir, voiceWav, timeline, {
       preflightDur: canFastRemux ? prevDur : (timeline.totalDuration || 0),
       reusePicturePath: canFastRemux ? prevPicture : '',
@@ -692,7 +693,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
         }
       }
       rerenderSourceDir = sourcePath;
-      target.source = { job: job.id, revision: working.revision };
+      target.source = { ...target.source, job: job.id, revision: working.revision };
     }
 
     const prevStillsDir = path.join(base, target.output?.job || prevSourceJob, 'export', 'stills');
@@ -751,7 +752,8 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
   await mkdir(outDir, { recursive: true });
   const studioSettings = await readStudioSettings().catch(() => null);
   const sig = voiceSignature(working, target.shots, studioSettings);
-  const visSig = visualSignature(working, target.shots);
+  const visualRevision = style.visualRevision || '';
+  const visSig = visualSignature(working, target.shots, visualRevision);
   const cpData = target.checkpoint;
   let timeline, syncedShots, voiceWav;
   const canReuseVoice = cpData && cpData.voiceSig === sig && cpData.timeline &&
@@ -800,7 +802,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
   } else if (canReuseVisual) {
     setStage(job, 'agent', 60, 'ใช้โค้ดฉากภาพที่สร้างไว้แล้ว ดำเนินการเรนเดอร์ต่อทันที…', 'checkpoint hit: reuse visual source ' + cpData.sourceJob);
     renderSourceDir = path.join(base, cpData.sourceJob, 'source');
-    target.source = { job: cpData.sourceJob, revision: working.revision };
+    target.source = { job: cpData.sourceJob, revision: working.revision, style: style.key, visualRevision };
   } else {
     const tVisual = Date.now();
     await stageAssets(working, sourcePath);
@@ -873,9 +875,12 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
         prevStyle,
         styleKey: style.key,
         expectedEngineFiles: engineFiles,
+        previousVisualRevision: target.source?.visualRevision,
+        visualRevision,
+        keepStagedCast: Boolean(visualRevision && hasCastRig),
       });
       if (prevSourceJob && !isRevision) {
-        log(job, `เปลี่ยนสไตล์เป็น ${style.name} — สร้างฉากและตัวละครใหม่ทั้งหมดตามสไตล์ใหม่`);
+        log(job, `สร้างภาพใหม่ด้วยเอนจินสไตล์ ${style.name}`);
       }
 
       setStage(job, 'agent', 44, style.slug === 'hd-2d' ? 'กำลังสร้างโลก 2.5D Pixel Art 3D เฉพาะเรื่องนี้แบบไร้ขีดจำกัด…' : 'กำลังวาดฉากและออกแบบแอนิเมชันให้ตรงกับจังหวะเสียง…', `Antigravity สร้างภาพสไตล์ ${style.name} (${timeline.totalDuration}s)`);
@@ -926,7 +931,7 @@ async function perform(job, working, projectRef, episodeId, style, imageAllowed)
     }
     job.metrics.stages.visualMs = Date.now() - tVisual;
     if (job.cancelled) throw new Error('ยกเลิกงานแล้ว');
-    target.source = { job: job.id, revision: working.revision, style: style.key };
+    target.source = { job: job.id, revision: working.revision, style: style.key, visualRevision };
 
     const ck2 = {
       jobId: job.id, stage: 'visual_done', voiceSig: sig, visualSig: visSig, voiceWav: voiceWav || '',

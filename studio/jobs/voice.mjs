@@ -80,9 +80,10 @@ export function voiceSignature(project, shots, settings = null) {
   return createHash('sha1').update(JSON.stringify(payload)).digest('hex').slice(0, 16);
 }
 
-export function visualSignature(project, shots) {
+export function visualSignature(project, shots, visualRevision = '') {
   const payload = {
     style: project.style,
+    ...(visualRevision ? { visualRevision } : {}),
     ratio: project.ratio,
     visualMode: project.visualMode || 'code',
     captions: project.captions !== false,

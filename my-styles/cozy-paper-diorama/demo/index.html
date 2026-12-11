@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><title>Cozy Paper Diorama 2.5D</title>
+<link rel="stylesheet" href="/core/fonts/fonts.css">
+<style>html,body{margin:0;overflow:hidden;background:#172539}canvas{display:block}#paper-overlay{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script></head>
+<body><script type="module">
+const q = new URLSearchParams(location.search);
+const view = q.get('view') ?? (q.has('scene') || q.has('weather') || q.get('edition') === 'reference' ? 'scene' : 'performance');
+if (view === 'performance') {
+  await import('./examples/performance.js');
+} else {
+  await import(view === 'cast-sheet' ? './examples/cast-sheet.js' : './examples/scenes.js');
+}
+</script></body></html>

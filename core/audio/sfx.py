@@ -126,6 +126,71 @@ def heartbeat(v=1.0):
     return norm(out) * v
 
 
+# —— Cozy / Cinematic Ambient Soundscapes (gentle crossfaded beds for shot moods) ——
+def _ambient_env(n, fade_s=0.45):
+    e = np.ones(n, dtype=np.float32)
+    f = min(int(fade_s * SR), n // 3)
+    if f > 2:
+        e[:f] = np.linspace(0.0, 1.0, f, dtype=np.float32)
+        e[-f:] = np.linspace(1.0, 0.0, f, dtype=np.float32)
+    return e
+
+
+def ambience_breeze(d=5.0, v=1.0):
+    """Gentle warm daytime breeze with occasional soft distant bird chirp."""
+    d = max(0.5, float(d))
+    tt = t_(d)
+    b = bp(brown(d), 180, 950, 2)
+    sw = 0.65 + 0.35 * np.sin(2 * np.pi * 0.19 * tt) * np.cos(2 * np.pi * 0.07 * tt + 0.6)
+    out = norm(b * sw) * 0.72
+    # Add 1–2 delicate distant bird chirps for daylight warmth
+    n_chirps = max(1, int(d // 4.5))
+    for k in range(n_chirps):
+        at = int(((k + 0.45) / max(1, n_chirps)) * len(tt) * 0.85)
+        cd = 0.14
+        ct = t_(cd)
+        f0 = 2600 + (k % 3) * 320
+        chirp = np.sin(2 * np.pi * (f0 * ct + 420 * ct * ct / cd)) * np.sin(np.pi * ct / cd) ** 2
+        end = min(len(out), at + len(chirp))
+        out[at:end] += chirp[:end - at] * 0.18
+    return norm(out * _ambient_env(len(out))) * v
+
+
+def ambience_night(d=5.0, v=1.0):
+    """Soft indigo night air with gentle rhythmic distant crickets."""
+    d = max(0.5, float(d))
+    tt = t_(d)
+    air = lp(brown(d), 340, 2) * 0.45
+    # Soft bandpassed cricket pulse around ~4.1 kHz
+    pulse = np.maximum(0.0, np.sin(2 * np.pi * 2.4 * tt)) ** 6
+    trill = 0.5 + 0.5 * np.sin(2 * np.pi * 34.0 * tt)
+    crickets = np.sin(2 * np.pi * 4120 * tt) * pulse * trill * 0.14
+    out = air + crickets
+    return norm(out * _ambient_env(len(out))) * v
+
+
+def ambience_rain(d=5.0, v=1.0):
+    """Silky soft rain patter & distant drizzle bed."""
+    d = max(0.5, float(d))
+    tt = t_(d)
+    drizzle = bp(noise(d), 550, 4200, 2)
+    low = lp(brown(d), 260, 2) * 0.42
+    sw = 0.85 + 0.15 * np.sin(2 * np.pi * 0.25 * tt)
+    out = norm(drizzle * sw) * 0.75 + low
+    return norm(out * _ambient_env(len(out))) * v
+
+
+def ambience_hearth(d=5.0, v=1.0):
+    """Warm indoor room tone with delicate wooden fireplace crackle."""
+    d = max(0.5, float(d))
+    tt = t_(d)
+    warm_rumble = lp(brown(d), 220, 2) * 0.55
+    crackle_mask = (_rng.random(len(tt)) > 0.9993).astype(np.float32)
+    crackle = bp(noise(d), 1400, 5200, 2) * crackle_mask * 3.8
+    out = warm_rumble + crackle
+    return norm(out * _ambient_env(len(out))) * v
+
+
 # —— Voice ——
 def radio(x):
     """Walkie-talkie: bandpass + light distortion + noise floor"""

@@ -25,34 +25,42 @@ export async function synthesizeAmbientMusic(job, timeline, outPath, style, cred
   return outPath;
 }
 
-export async function synthesizeFoleyTrack(job, sourceDir, outDir, duration, size, preExtractedEventsFile = '') {
+export async function synthesizeFoleyTrack(job, sourceDir, outDir, duration, size, preExtractedEventsFile = '', timeline = null) {
   let evFile = preExtractedEventsFile;
   if (!evFile) {
     const { combined } = await readSourceTextBundle(sourceDir);
-    if (!/window\.EV\b/.test(combined)) return null;
-    evFile = path.join(outDir, 'events.json');
-    const evRes = await run(process.execPath, ['core/render/events.mjs', sourceDir, '--size', size, '--out', evFile], {
-      job, env: { ...process.env, LEMO_STUDIO_RENDER: '1' }, timeout: 45000,
-    }).catch(e => {
-      if (job?.cancelled) throw new Error('ยกเลิกงานแล้ว');
-      log(job, 'ข้ามดึง Foley events: ' + String(e.message || '').split('\n')[0]);
-      return null;
-    });
-    if (!evRes) return null;
+    if (/window\.EV\b/.test(combined)) {
+      evFile = path.join(outDir, 'events.json');
+      const evRes = await run(process.execPath, ['core/render/events.mjs', sourceDir, '--size', size, '--out', evFile], {
+        job, env: { ...process.env, LEMO_STUDIO_RENDER: '1' }, timeout: 45000,
+      }).catch(e => {
+        if (job?.cancelled) throw new Error('ยกเลิกงานแล้ว');
+        log(job, 'ข้ามดึง Foley events: ' + String(e.message || '').split('\n')[0]);
+        return null;
+      });
+      if (!evRes) evFile = '';
+    }
   }
 
-  let parsed;
-  try { parsed = JSON.parse(await readFile(evFile, 'utf8')); } catch { return null; }
-  const events = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.ev) ? parsed.ev : []);
-  if (!events.length) return null;
+  let events = [];
+  if (evFile) {
+    try {
+      const parsed = JSON.parse(await readFile(evFile, 'utf8'));
+      events = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.ev) ? parsed.ev : []);
+    } catch { events = []; }
+  }
+  const tlShots = Array.isArray(timeline?.shots) ? timeline.shots : [];
+  if (!events.length && !tlShots.length) return null;
 
   const sfxWav = path.join(outDir, 'sfx.wav');
   const sfxEventsListFile = path.join(outDir, 'events-list.json');
-  await atomicJson(sfxEventsListFile, events);
+  await atomicJson(sfxEventsListFile, { events, shots: tlShots.map(s => ({ start: s.start, seconds: s.seconds, mood: s.mood || '', visual: (s.visual || '').slice(0, 180) })) });
   const sfxCode = [
-    'import json, sys, numpy as np, soundfile as sf',
+    'import json, re, sys, numpy as np, soundfile as sf',
     'from core.audio import sfx',
-    'events = json.load(open(sys.argv[1], encoding="utf-8"))',
+    'payload = json.load(open(sys.argv[1], encoding="utf-8"))',
+    'events = payload.get("events", []) if isinstance(payload, dict) else payload',
+    'shots = payload.get("shots", []) if isinstance(payload, dict) else []',
     'dur = float(sys.argv[2]); out = sys.argv[3]',
     'buf = np.zeros((max(1, int(round(dur * sfx.SR))), 2), dtype=np.float32)',
     'fn_map = {',
@@ -98,10 +106,24 @@ export async function synthesizeFoleyTrack(job, sourceDir, outDir, duration, siz
     '    gen = fn_map.get(kind, fn_map["whoosh"])',
     '    sfx.add(buf, gen(), t, gain=gain, pan=pan)',
     '    placed += 1',
-    'if placed == 0: sys.exit(2)',
+    '# Subtle per-shot ambient soundscape bed synced to shot mood/visual (never competes with voiceover)',
+    'amb_count = 0',
+    'for sh in shots[:48]:',
+    '    st = float(sh.get("start", 0)); sd = float(sh.get("seconds", 0))',
+    '    if sd < 1.2 or st >= dur: continue',
+    '    txt = (str(sh.get("mood", "")) + " " + str(sh.get("visual", ""))).lower()',
+    '    if re.search(r"rain|storm|thunder|ฝน|พายุ", txt):',
+    '        sfx.add(buf, sfx.ambience_rain(sd, 1.0), st, gain=0.055, pan=0.0); amb_count += 1',
+    '    elif re.search(r"fire|hearth|campfire|tavern|room|interior|cozy|กองไฟ|ห้อง|ร้านกาแฟ", txt):',
+    '        sfx.add(buf, sfx.ambience_hearth(sd, 1.0), st, gain=0.048, pan=0.0); amb_count += 1',
+    '    elif re.search(r"night|moon|midnight|dark|dusk|กลางคืน|ราตรี|มืด|สนธยา", txt):',
+    '        sfx.add(buf, sfx.ambience_night(sd, 1.0), st, gain=0.042, pan=0.0); amb_count += 1',
+    '    elif re.search(r"day|forest|meadow|village|garden|morning|dawn|ป่า|ทุ่ง|หมู่บ้าน|เช้า", txt):',
+    '        sfx.add(buf, sfx.ambience_breeze(sd, 1.0), st, gain=0.042, pan=0.0); amb_count += 1',
+    'if placed == 0 and amb_count == 0: sys.exit(2)',
     'out_arr = np.column_stack([sfx.limit(buf[:, 0], 0.9), sfx.limit(buf[:, 1], 0.9)])',
     'sf.write(out, out_arr, sfx.SR)',
-    'print(f"sfx: placed {placed} foley events")',
+    'print(f"sfx: placed {placed} foley events + {amb_count} ambient beds")',
   ].join('\n');
   const res = await run(venvPython, ['-c', sfxCode, sfxEventsListFile, String(duration), sfxWav], { job, timeout: 45000 }).catch(e => {
     if (job?.cancelled) throw new Error('ยกเลิกงานแล้ว');
@@ -179,7 +201,7 @@ export async function renderAndMux(job, project, target, style, sourceDir, outDi
     : Promise.resolve(uploadedMusic ? path.join(home, 'assets', uploadedMusic.file) : null);
 
   const sfxPromise = hasCodeShots
-    ? synthesizeFoleyTrack(job, sourceDir, outDir, targetDur, size, preflightEventsFile)
+    ? synthesizeFoleyTrack(job, sourceDir, outDir, targetDur, size, preflightEventsFile, timeline)
     : Promise.resolve(null);
 
   let codeVideoPath = '';

@@ -1,0 +1,27 @@
+{
+  "slug": "cozy-paper-diorama",
+  "en": "Cozy Paper Diorama 2.5D",
+  "cn": "暖光纸艺微缩剧场",
+  "based_on": "cozy-diorama",
+  "borrows": [
+    "paper-popup",
+    "hd-2d"
+  ],
+  "library_version": "4495ae2",
+  "created": "2026-12-11",
+  "size": "1600x900",
+  "renderer": "three",
+  "hasEngine": true,
+  "visualRevision": "paper-acting-1",
+  "defaultFps": 24,
+  "grain": 0,
+  "musicPalette": "whimsical",
+  "uses": [
+    "นิทานและแฟนตาซี 2.5D",
+    "ตัวละครและพุ่มไม้กระดาษตัดซ้อนชั้น",
+    "พร็อพกระดาษพับขึ้นทรง",
+    "ฝน ลม และใบไม้ปลิว"
+  ],
+  "line": "Hand-painted cut-paper Chibi, folded-cardboard props, dimensional tabletop terrain and real lantern light in a tactile 2.5D stage.",
+  "line_cn": "暖光纸艺微缩剧场，剪纸角色、立体折纸道具与真实灯光的 2.5D 舞台。"
+}

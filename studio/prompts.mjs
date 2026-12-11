@@ -6,6 +6,9 @@ import path from 'node:path';
 import { ratios, styleFolder } from './store.mjs';
 import { buildCastContextForEpisode } from './cast-engine.mjs';
 
+const PAPER_DIORAMA = 'cozy-paper-diorama';
+const paperSpeakerRule = '- COZY PAPER DIALOGUE: Put [actor:cast-slug] in visual for the person actually speaking, or [narrator] for off-screen narration. Keep the exact spoken words in voice and the synthesis voice ID in speaker. Plan one line source per shot. For action that continues within the shot, describe meaningful card changes inside that shot (for example speak, glance, turn, walk and settle). Plan separate cues for facial reaction and dialogue, and choose props required by the story.';
+
 export function estimateTokens(str) {
   const bytes = Buffer.byteLength(String(str || ''), 'utf8');
   return Math.max(1, Math.round(bytes / 3.2));
@@ -181,6 +184,7 @@ export function makePlanPrompt(project, target, style, dir, { styleDigest = '' }
     ratioRule,
     autoExpandNote,
     hd2dNote,
+    style.slug === PAPER_DIORAMA ? paperSpeakerRule : '',
     isRevisionNote,
     '- Every shot must connect smoothly to the next (Hook -> Build -> Turn -> Resonant Ending with >=1.25s visual hold on final shot).',
     '- Fill optional director fields when helpful: `camera` (e.g. "slow push-in", "overhead pan"), `mood` (e.g. "mysterious", "tense", "warm"), `sfx` (e.g. "palette knife scrape", "soft whoosh"), `speaker` (leave `""` for main project voice; only specify a secondary voice or `"none"` when switching characters/silent shots — if a series character has a bound `voiceId` in `series.activeCast`, use that exact `voiceId` or put their `slug` in `character`), `say` (phonetic pronunciation override if needed).',
@@ -223,10 +227,11 @@ export function makeSplitChapterPrompt(project, target, style, dir, { styleDiges
         '- ปกติให้เว้นว่าง `speaker: ""` เพื่อใช้เสียงพากย์หลักของโปรไฟล์ และใส่ `"clone-him"` / `"clone-she"` เฉพาะฉากที่สลับเสียงตัวละครที่ 2 พร้อมใส่ `say` หากต้องการกำหนดคำอ่านเฉพาะ\n' +
         '- คำนวณเวลาต่อฉากให้พอดีเสียงพูด (ไม่ต่ำกว่า `จำนวนตัวอักษรไทย/11 + 0.8` วินาที และฉากสุดท้าย +1.4 วินาที)'
       : `Write natural spoken narration in ${project.language} for every shot.`,
+    style.slug === PAPER_DIORAMA ? paperSpeakerRule : '',
     'Project Context JSON:\n' + JSON.stringify(context),
     'User Chapter / Story Input:\n' + JSON.stringify(chatHistory),
     'Return the complete, valid JSON object matching the required schema directly in your final response (do NOT duplicate it via write_file — Lemo Studio saves your structured JSON output automatically!).',
-  ].join('\n\n');
+  ].filter(Boolean).join('\n\n');
 }
 
 export function makeVisualPrompt(project, target, style, dir, timeline, { isRevision, imageAllowed, engineFiles = [], engineApiDigest = '', vendorLibs = [], hasCastRig = false, existingRigSlugs = [], styleMd = '', styleDigest = '' }) {
@@ -249,7 +254,10 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
             : '\nRead ONLY the specific `./engine/` file you import (1 quick read max), then craft bespoke, story-specific scenes tailored 100% to the user’s topic!'))
     : '- Write clean, complete, showreel-grade code in ' + indexPath + ' (you can import `bootCanvas2d` from `/core/studio_shell.js` to skip ~120 lines of canvas/timeline/caption/window-hook boilerplate and focus 100% of your output on rich bespoke visuals!).';
 
-  const threeHint = usesThree
+  const paperStyle = style.slug === PAPER_DIORAMA;
+  const threeHint = paperStyle
+    ? '- COZY PAPER DIORAMA 2.5D: use makeCozyPost from ./engine/paper-post.js and the staged paper-cutouts.js. Paint flat cutout actors, foliage and facades. Give freestanding props true folded cardboard faces and seams; keep the terrain and scene depth volumetric. Use real lantern light, restrained bloom, book-like layers, and topic-appropriate props. For character motion import createPaperActor and PAPER_BODY from ./engine/paper-actor.js with a fixed story-specific look recipe per cast slug. In window.render(t), call updatePaperActor(actor, t, { id, shot, cues, heading }) from ./engine/paper-acting.js. Pass global frame time t and the current timeline shot. Set id to the cast slug and use ordered shot-relative cues {at, pose, expression, speaking}; pose is front, glance, profile or walk. The helper samples the cards and opens the mouth only during that character’s own voice interval. Use the same fixed cast.js look for every shot. Preserve existing character art and add matching profile/step cards alongside any older front-only rig before the character turns. Hold and gently rock the cards; lead with eyes, swap when edge-on, and alternate right-profile step cards with grounded translation before returning to front. Keep facial expression separate from speaking; change clothes and held props only when the story calls for a named variant. Use shadePaperLayer and addPaperEdge from ./engine/paper-depth.js on separated foliage and house layers so the rims and soft contact shadows survive the lighting. Stage sky cutouts and effects at depth; share one wind direction and tune rain/foliage independently. installPaperWeather composes a still once; animate persistent weather objects from t for a film.'
+    : usesThree
     ? '- 3D / THREE.JS TOOLKIT AVAILABLE: ALWAYS include `<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>` BEFORE module scripts! ' +
       (engineFiles.includes('./engine/post_ts.js')
         ? 'REAL 2.5D PIXEL ART (HD-2D) THREE.JS ENGINE IS STAGED IN `./engine/` — BUILD A 100% BESPOKE 3D DIORAMA WORLD FOR THIS EXACT STORY (NEVER import `./engine/chars.js` Wren/Keeper or recycle harbor/storm-cliff demo scenes! Draw custom characters, creatures, architecture, and worlds that match THIS story!):\n' +
@@ -278,12 +286,12 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
           '    2) `' + path.join(dir, 'scenes.js') + '` (~220–340 lines): distinct 3D diorama Group builders (one per story location/era!) with lighting palettes, sky, terrain, buildings/nature/structures, particles, and deterministic `update({ t, shot, idx, localT, frac, camera, post })`. CAMERA SIGHTLINE CLEARANCE: keep the cone between camera and every hero/speaker 100% clear of trees, pillars, walls, or foreground props so characters are NEVER blocked!\n' +
           '    3) `' + indexPath + '` (~45–90 lines — FAST!): import `{ bootHd2d } from "/core/three/hd2d_boot.js"` + `{ makePost } from "./engine/post_ts.js"` + your `./scenes.js`! `bootHd2d({ makePost, ratio: "' + project.ratio + '", captions: ' + String(project.captions !== false) + ', captionStyle: "' + (project.captionStyle || 'kinetic') + '", buildScenes, drawOverlay })` automatically handles WebGLRenderer, ACES tone mapping, shadows, `makePost`, `./timeline.json`, Thai Kinetic/Clean captions, `window.DUR`, `window.EV`, `window.TEXTS`, `window.render`, and `window.READY = true`!'
         : engineFiles.includes('./engine/post_cozy.js')
-          ? 'COZY PAINTED DIORAMA (2.5D MATTE CLAY/WOOD + CHIBI STANDEES) — BESPOKE STORYBOOK ARCHITECTURE:\n' +
-            '  * Import Three.js via importmap + your staged `./engine/` modules:\n' +
-            '    - `./engine/post_cozy.js`: `makeCozyPost(renderer, scene, camera, W, H, { ssaa: 1.5, ao: true, tiltAmt: 8.5, grainAmt: 0.015 })` -> returns `{ composer, dof, bloom, vig, focusOn }`. Cutout-safe GTAO automatically skips any mesh with `mesh.userData.isCutout = true` (ZERO dark AO rectangle around 2D standees!).\n' +
-            '    - `./engine/diorama_kit.js`: `makePaintedTex`, `makeMatteMat`, `createMoodRig(scene, renderer, post)` (auto VSM soft penumbra shadows, wide ±20m frustum, organic dappled outdoor shadow breakup), `addLanternPost`, `addSculptedTree`, `addStoneArch`, `addCozyCottage`, `addLightShafts` (feathered Fresnel + ground-fade volumetric shafts), `addFloatingMotes`, `addGlowSprite`, `createStageLayout` (anti-overlap & sightline guard).\n' +
-            '    - `./engine/chibi_actor.js`: `createChibiActor(scene, opts)` for charming 2.5-head Chibi cutout standees (or custom Canvas2D Chibi standees with warm chocolate ink, pastel gouache fills, cream cutout rim, `transparent: false, alphaTest: 0.48`, `MeshDepthMaterial` silhouette shadows, and `userData.isCutout = true`).\n' +
-            '  * STRICTLY ZERO PIXEL ART, ZERO NEAREST-FILTER DITHER, ZERO GLOSSY PLASTIC, ZERO RPG DIALOGUE BOXES unless requested! Every 3D surface is smooth matte painted clay/wood/stone (`roughness ~0.92`) under two-temperature light, shadow-casting practical lamps, and warm rounded Thai kinetic captions.'
+          ? 'COZY PAINTED DIORAMA v2 (STUDIO GHIBLI × LINK’S AWAKENING 2.5D MATTE CLAY/WOOD + MODULAR CHIBI ACTORS) — FAST MODULAR ARCHITECTURE:\n' +
+            '  * Write 2–3 clean focused files inside `' + dir + '`:\n' +
+            '    1) `' + path.join(dir, 'cast.js') + '` (for series) or actors inside `scenes.js`: import `{ createChibiActor }` from `./engine/chibi_actor.js` — supports `stylePreset` (`"chibi"`|`"storybook"`|`"painterly"`|`"cloaked"`), `outfit` (`"cloak"`|`"jacket"`|`"coat"`|`"armor"`|`"robe"`|`"uniform"`), `hairStyle` (`"bangs"`|`"short"`|`"long"`|`"ponytail"`|`"twintails"`|`"messy"`|`"bob"`|`"elder"`), `hatStyle` (`"none"`|`"wizard"`|`"beret"`|`"cap"`|`"hood"`|`"crown"`), `prop` (`"lanternStaff"`|`"sword"`|`"book"`|`"flashlight"`|`"coffee"`|`"bag"`|`"scroll"`|`"none"`), `expression` (8 emotions), `variant` (`"rune_mark"`|`"scar"`|`"bandage"`|`"glasses"`|`"aura"`), and in `actor.update(t, { walk, facing, speaking, emote, expression, lanternMult })` live lip-sync + 2-frame walk + floating emote bubbles (`"!"`|`"?"`|"sweat"|"anger"|"sparkle"|"heart"|"sleep")!\n' +
+            '    2) `' + path.join(dir, 'scenes.js') + '`: import `{ makeDefaultMats, makeMatteMat, addLanternPost, addSculptedTree, addStoneArch, addCozyCottage, addCampfire, addWoodenBridge, addStylizedWater, addWeatherFX, addGrassCluster, addCityBuilding, addStreetLamp, addMiniCar, addInteriorRoom, addLightShafts, addFloatingMotes, addGlowSprite }` from `./engine/diorama_kit.js` (tactile bumpMap clay/wood/stone + 7 Moods: `"day"`|`"dawn"`|`"dusk"`|`"night"`|`"mist"`|`"storm"`|`"interior"`). Place actors/props via `layout.placeActor()`/`layout.placeProp()` after `layout.reserveSightline()`!\n' +
+            '    3) `' + indexPath + '` (~45 lines — FAST!): import `{ bootCozy }` from `/core/three/cozy_boot.js`, `{ makeCozyPost }` from `./engine/post_cozy.js`, `{ createMoodRig }` from `./engine/diorama_kit.js`, and your `./scenes.js`! `bootCozy({ makeCozyPost, createMoodRig, ratio: "' + project.ratio + '", captions: ' + String(project.captions !== false) + ', captionStyle: "' + (project.captionStyle || 'kinetic') + '", buildScenes, drawOverlay })` automatically handles WebGLRenderer, soft PCF shadows, cutout-safe GTAO, Ghibli split-toning & halation, 7 moods, smooth shot transitions, StageLayout `window.SCENE_AUDIT`, `speaking` lip-sync flag, warm Thai kinetic captions, `window.DUR`, `window.EV`, `window.TEXTS`, `window.render`, and `window.READY = true`!\n' +
+            '  * STRICTLY ZERO PIXEL ART, ZERO NEAREST-FILTER DITHER, ZERO GLOSSY PLASTIC, ZERO RPG DIALOGUE BOXES unless requested!'
           : 'For 3D polish, you may consult `.agents/skills/threejs-cinematic-3d/SKILL.md` and use `/core/three/post.js` (DoF + GTAO + Bloom + 2x SSAA) + Poly Haven 2K HDRIs at `/core/assets/polyhaven/photo_studio_loft_hall_2k.hdr` and `/core/assets/polyhaven/lythwood_lounge_2k.hdr`.')
     : '- 2D MOTION CRAFT: You may consult `.agents/skills/motion-craft-canvas/SKILL.md` for showreel-grade Canvas 2D / SVG / GSAP / Rough.js / p5.brush techniques.';
 
@@ -312,7 +320,9 @@ export function makeVisualPrompt(project, target, style, dir, timeline, { isRevi
     : '';
 
   const captionRule = project.captions !== false
-    ? ((project.captionStyle || 'kinetic') === 'kinetic'
+    ? (paperStyle
+        ? '  5. COZY PAPER SPEECH: import drawCozyLine from ./engine/paper-performance.js. Per shot, use its visual [actor:cast-slug] marker with a stable screen-pixel actorAnchor(id) (or an edge anchor for off-screen dialogue). Draw a cream speech bubble only for character dialogue, and a bottom subtitle only for [narrator] or an unmarked narrated shot. Export its returned bounds in window.TEXTS. Do not call the generic caption drawer on top.'
+        : (project.captionStyle || 'kinetic') === 'kinetic'
         ? '  5. SHORT-FORM KINETIC SUBTITLES ENABLED: use `drawKineticCaption(ctx, shot, t, { width: W, height: H, ratio: "' + project.ratio + '" })` from `/core/lib.js` on every spoken shot (automatically syncs word highlights to Whisper `shot.words` in timeline.json with Thai `Intl.Segmenter` fallback and stays inside safe zones!).'
         : '  5. CLEAN BURNED-IN SUBTITLES ENABLED: show clean, readable, style-matched subtitles during `[shot.voiceStart, Math.min(shot.end - 0.12, shot.voiceEnd + 0.30)]` using `drawSafeSubtitle` from `/core/lib.js` so Thai text NEVER overflows or clips!')
     : '  5. Burned-in subtitles DISABLED (`captionsEnabled: false`): do NOT draw subtitle bars on canvas (only draw intentional in-scene titles/labels that belong to the visual design).';
@@ -371,13 +381,16 @@ export function makeAiCinemaArtPrompt(project, target, style, dir, timeline) {
   const artDir = path.join(dir, 'art');
   const manifestPath = path.join(artDir, 'manifest.json');
   const isStickman = style.slug === 'stick-explainer' || project.lookPreset === 'vibrant-toon';
+  const isPaper = style.slug === PAPER_DIORAMA;
   const ratioDesc = project.ratio === '9:16'
     ? '9:16 vertical portrait framing'
     : project.ratio === '1:1'
       ? '1:1 square framing'
       : '16:9 widescreen landscape framing';
 
-  const styleDirection = isStickman
+  const styleDirection = isPaper
+    ? 'Cozy Paper Diorama 2.5D: cut-paper characters with matte fibers and warm-white die-cut rims. Use layered foliage and facades with soft contact shadows, folded cardboard props, warm practical light, and volumetric terrain.'
+    : isStickman
     ? 'Stylized 2D Stickman Cartoon Characters inside Detailed 3D Pixar-grade Environments: every character has a large round white head, thick crisp black ink outlines, simple expressive cartoon face with black oval eyes, slender stick-figure body/limbs, distinct role-specific hoodie/outfit/accessories. ALL-STICKMAN RULE: every character in the world MUST be a 2D thick-outlined stickman (NEVER realistic humans or 3D humans). Only environments/props use rich 3D cinematic lighting, soft cel shading, vibrant colors, and shallow depth of field.'
     : `Match the visual identity of "${style.name}" (${style.category}) — read ${path.join(styleFolder(style), 'STYLE.md')} briefly for palette, lighting, texture, and artistic medium, rendered as rich full-bleed cinematic illustrations.`;
 
@@ -397,6 +410,7 @@ export function makeAiCinemaArtPrompt(project, target, style, dir, timeline) {
     `  2. Next generate ALL ${(timeline.shots || []).length} shot keyframes (${ratioDesc}) using the exact file paths below — you may invoke \`image-generator\` subagents in parallel (2–3 at a time) referencing character_sheet.png so characters, outfits, lighting, and palette stay 100% consistent across every shot!`,
     '  3. CRITICAL ART RULES: Full-bleed cinematic framing, active mid-motion poses (never stiff staring at camera), ZERO embedded text, ZERO subtitles, ZERO speech bubbles, ZERO watermarks, ZERO grid borders.',
     `  4. Copy/verify every generated image exists at its exact target path inside ${artDir}, then write ${manifestPath} containing valid JSON: {"characterSheet":"./art/character_sheet.png","shots":["./art/shot_01.png", ...]} and STOP IMMEDIATELY.`,
+    isPaper ? 'COZY PAPER REFERENCE SHEET: each named character stands full-body at the same scale in front and true right-side profile against a plain, solid background. Show paper fibers and the white die-cut rim. Pin face geometry, hair, clothing palette, costume layering and prop placement on the same character across all shot images. Use the sheet as an art reference; these are shot stills.' : '',
     'ART STYLE LOCK:\n' + styleDirection,
     'CHARACTER IDENTITY LOCK:\n' + chars,
     'REQUIRED SHOT IMAGES:\n' + shotList,
@@ -566,6 +580,9 @@ export function makeGenerateCastPrompt(project, style, dir, { engineFiles = [], 
     usesThree
       ? '2) `export function createCastActor(scene, slug, opts = {})` -> builds and returns a Three.js `Object3D` or `{ group, update }` centered at x=0, z=0 with feet at y=0 (scale ~1.0–1.8m). Support `opts.variant` (e.g. scars, rune marks, outfits from `variants[]`) as visual overlays on top of the locked base rig! If using `./engine/chibi_actor.js`, call `createChibiActor(scene, ...)` directly; if using `./engine/px.js`, use `PX`, `ramp`, `texOf`, `billboard`.'
       : '2) `export function renderCastPortrait(ctx, slug, opts = {})` -> draws a crisp, expressive 512x512 character portrait centered on `ctx` (width = `opts.width || 512`, height = `opts.height || 512`) in this style’s exact art medium, supporting `opts.variant` overlays. Also export `export function drawCastCharacter(ctx, slug, x, y, scale, opts = {})` for reuse in scenes!',
+    style.slug === PAPER_DIORAMA
+      ? 'COZY PAPER RIG CONTRACT: for every new cast slug define one stable look layered on PAPER_BODY and call createPaperActor from ./engine/paper-actor.js. Use face: true to activate the face layer. Reuse the identical look in drawPaperActorCard for reference views. Compose matching full-body front and right-profile cards with the same face, wardrobe, hat, paper grain and warm-white cut edge. drawPaperActorCard can render the reference views from that same recipe. Apply named wardrobe and prop variants as overlays outside the base identity. The legacy createChibiActor is for existing compatible rigs; prefer the paper deck for new rigs.'
+      : '',
     'MISSING CHARACTERS TO BUILD:\n' + JSON.stringify(missing.map(c => ({
       slug: c.slug, name: c.name, role: c.role, appearance: c.appearance, status: c.status,
       variants: (c.variants || []).map(v => ({ id: v.id, label: v.label, description: v.description })),

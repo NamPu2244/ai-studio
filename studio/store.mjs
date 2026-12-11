@@ -519,6 +519,7 @@ export async function catalog() {
         musicPalette: typeof data.musicPalette === 'string' ? data.musicPalette : '',
         renderer: typeof data.renderer === 'string' ? data.renderer : '',
         hasEngine: Boolean(data.hasEngine),
+        ...(typeof data.visualRevision === 'string' && data.visualRevision ? { visualRevision: data.visualRevision } : {}),
         poster: hasPoster ? '/posters/' + key : personal ? '' : fallbackRepo + d.name + '/poster.jpg',
         demo: personal ? '' : 'https://lemomo-ai.github.io/lemo-opuscar-films/' + d.name + '.mp4',
         featured: personal ? -1 : (featured.includes(d.name) ? featured.indexOf(d.name) : 99),

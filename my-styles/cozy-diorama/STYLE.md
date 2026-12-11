@@ -29,7 +29,7 @@ Every shot lives inside a **full-bleed 3D miniature tabletop world** sculpted fr
   3. **Shadow-casting practical `PointLight`s** (hanging lanterns, hearth fires, glowing crystals, magic staves) with subtle sinusoidal flame flicker (`±14%`) and soft additive halo sprites (`depthWrite: false`).
   4. **Gentle hero front-fill light** positioned ~2 m toward the camera so 2D standees lit from behind remain readable and warm, never muddy black.
   5. **Soft volumetric light shafts:** camera-facing tapered alpha-gradient planes (never bare glowing cones/cylinders that produce NaN seams) plus drifting golden pollen/firefly particles.
-- **Post-processing chain (`post_cozy.js`):** SSAA 2× → cutout-safe GTAO → physical DoF + signed HD-2D tilt-shift band (sharp band tracks the hero's projected screen Y) → soft HDR highlight knee above `3.5` capped at `12.0` (prevents bloom face whiteout!) → gentle warm bloom (`threshold 1.05–1.25`, `strength 0.22–0.38`) → warm vignette + fine tactile paper grain → ACESFilmic tone mapping.
+- **Post-processing chain (`post_cozy.js` v2):** SSAA 1.5–2× → cutout-safe GTAO → physical DoF + signed HD-2D tilt-shift band (sharp band tracks the hero's projected screen Y) → soft HDR highlight knee above `3.5` capped at `12.0` → gentle warm bloom → **dreamy warm filmic halation + Ghibli/Pixar split-toning** (cool lavender-indigo shadows / warm cream highlights) + warm vignette + static paper tooth + smooth shot transitions → ACESFilmic tone mapping.
 
 ## 3. Colour logic
 
@@ -89,12 +89,13 @@ Always look slightly **down** onto the diorama (`16°–38°` downward pitch) so
 - **Night scene unreadable or pitch black** → lift moonlight hemisphere fill + ambient floor bounce so every clay contour stays velvety indigo-blue, never flat black.
 - **Foreground trees blocking the hero or subtitles** → keep center sightline (`|x| < 1.8`) clear in front of the hero and keep lower 16% of the frame uncluttered for warm Thai kinetic captions.
 
-## 10. Engine
+## 10. Engine (v2)
 
-Reusable modules live in `demo/engine/` (auto-staged into `./engine/` by Lemo Studio):
-- `demo/engine/post_cozy.js` — `makeCozyPost(renderer, scene, camera, w, h, opts)` (SSAA 2×, cutout-safe GTAO, HD-2D tilt-shift + physical DoF, HDR highlight knee, bloom, warm vignette, fine paper grain).
-- `demo/engine/diorama_kit.js` — `makePaintedTex`, `applyMoodRig`, `addSculptedTree`, `addStoneArch`, `addLanternPost`, `addSteppingPath`, `addLightShafts`, `addFloatingMotes`, `addGlowSprite`, `makeSkyDome`.
-- `demo/engine/chibi_actor.js` — `createChibiActor(opts)` (2.5-head Chibi standee generator with parametric outfit/hat/hair/prop/expression, cream cutout border, exact silhouette depth shadow, contact shadow, hop-walk & paper-flip helpers, plus `stylePreset` hook).
+Reusable modules live in `demo/engine/` (auto-staged into `./engine/` by Lemo Studio) + shared `/core/three/cozy_boot.js`:
+- `/core/three/cozy_boot.js` — `bootCozy({ makeCozyPost, createMoodRig, buildScenes, ... })` (complete zero-boilerplate runtime shell with 7 moods, auto-focus, StageLayout `window.SCENE_AUDIT`, smooth transitions, live `speaking` lip-sync flag, and warm Thai kinetic captions).
+- `demo/engine/post_cozy.js` — `makeCozyPost(renderer, scene, camera, w, h, opts)` (SSAA, cutout-safe GTAO, HD-2D tilt-shift + physical DoF, HDR highlight knee, bloom, dreamy halation, Ghibli split-toning, warm vignette, paper grain, `setTransition`).
+- `demo/engine/diorama_kit.js` — `makePaintedTex`, `makeBumpTex`, `makeMatteMat` (hand-painted clay/wood bumpMap!), `makeDefaultMats`, `createMoodRig` (7 moods: `day`/`dawn`/`dusk`/`night`/`mist`/`storm`/`interior` + soft PCF ±20m shadows + organic dappled outdoor breakup), `addStylizedWater`, `addWeatherFX` (`rain`/`snow`/`petals`/`groundMist`), `addSculptedTree` (wind sway), `addGrassCluster`, `addStoneArch`, `addLanternPost`, `addCozyCottage` (with chimney smoke), `addCampfire`, `addWoodenBridge`, `addCityBuilding`, `addStreetLamp`, `addMiniCar`, `addInteriorRoom`, `addLightShafts` (GLSL feathered Fresnel + ground-fade), `addFloatingMotes`, `addGlowSprite`, `createStageLayout`.
+- `demo/engine/chibi_actor.js` — `createChibiActor(scene, opts)` (4 `stylePreset`s: `chibi`/`storybook`/`painterly`/`cloaked`, 6 outfits, 8 hairstyles, 6 hats, 8 props, 8 expressions, live lip-sync, 2-frame walk cycle, floating emote bubbles, Cast Bible visual variant overlays `rune_mark`/`scar`/`bandage`/`glasses`/`aura`).
 
 ## 11. Variation space
 
