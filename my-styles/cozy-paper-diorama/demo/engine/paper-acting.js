@@ -1,7 +1,7 @@
 import { paperSpeakerId } from './paper-performance.js';
 
 // Ordered cues are shot-relative and specify at, pose, expression and speaking.
-const side = pose => pose === 'profile' || pose === 'walk';
+const viewOf = pose => pose === 'walk' ? 'profile' : pose === 'glance' ? 'front' : pose;
 
 export function samplePaperActing(t, cues) {
   let active = 0;
@@ -10,10 +10,12 @@ export function samplePaperActing(t, cues) {
   const previous = cues[active - 1] ?? cue;
   const duration = cue.turnSeconds ?? .32;
   const elapsed = Math.max(0, t - cue.at);
-  const changesView = side(previous.pose) !== side(cue.pose);
+  const previousView = viewOf(previous.pose);
+  const view = viewOf(cue.pose);
+  const changesView = previousView !== view;
   const progress = changesView && duration > 0 ? Math.min(1, elapsed / duration) : 1;
   const eased = progress * progress * (3 - 2 * progress);
-  const direction = side(cue.pose) ? -1 : 1;
+  const direction = view === 'left-profile' || (view === 'front' && previousView !== 'left-profile') ? 1 : -1;
   const oldFace = changesView && duration > 0 && t < cue.at + duration / 2;
   const turnY = progress === 1 ? 0 : direction * Math.PI * (oldFace ? eased : eased - 1);
   const current = oldFace ? previous : cue;
@@ -26,13 +28,13 @@ export function samplePaperActing(t, cues) {
 }
 
 // Apply the approved pose deck using the same visual speaker marker as the speech bubble.
-export function updatePaperActor(actor, t, { id, shot, cues, heading = 0 } = {}) {
+export function updatePaperActor(actor, t, { id, shot, cues, heading = 0, contacts } = {}) {
   const shotStart = shot?.start ?? 0;
   const state = samplePaperActing(Math.max(0, t - shotStart), cues ?? []);
   const voiceStart = shot?.voiceStart ?? shotStart;
   const voiceEnd = shot?.voiceEnd ?? shot?.end;
   const speaking = state.speaking && Boolean(id && shot?.voice) && paperSpeakerId(shot) === id &&
     t >= voiceStart && t < voiceEnd;
-  actor.update(t, { ...state, heading, speaking });
+  actor.update(t, { ...state, heading, speaking, contacts });
   return { ...state, speaking };
 }

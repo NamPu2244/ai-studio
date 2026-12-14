@@ -155,8 +155,8 @@ function person(x,z,variant,opts={}) {
   if (!referenceEdition) {
     const scale = opts.scale || 1.09;
     const look = lead ? PAPER_CAST.keeper : PAPER_CAST.traveler;
-    const actor = createPaperActor(scene, acting ? look : { ...look, prop: opts.prop ?? look.prop },
-      {x, y:(opts.y || 0) + .044, z, scale});
+    const actorLook = { ...look, prop: acting && lead ? null : opts.prop ?? look.prop };
+    const actor = createPaperActor(scene, actorLook,{x, y:(opts.y || 0) + .044, z, scale, camera});
     if (!acting) actor.update(.41,{heading:opts.yaw ?? .22, expression:opts.face === 'curious' ? 'surprised' : opts.face});
     const base=pos(new THREE.Mesh(new THREE.CylinderGeometry(.285,.30,.048,26),[rawEdge,kraft,darkKraft]),0,-.02,0,actor.group);
     base.scale.z = .70;

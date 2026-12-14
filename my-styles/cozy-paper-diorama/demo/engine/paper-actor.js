@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { board, paint, trace } from './paper-cutouts.js';
 import { paperThickness } from './paper-depth.js';
+import { createPaperArms } from './paper-arm.js';
 
 const width = 400;
 const height = 470;
@@ -22,11 +23,40 @@ export const PAPER_CAST = Object.freeze({
   }),
 });
 
-const poseCards = ['front', 'glance', 'profile', 'step-a', 'step-b'];
+const poseCards = ['front', 'glance', 'profile', 'left-profile', 'back', 'step-a', 'step-b'];
 const expressions = ['happy', 'calm', 'worried', 'surprised'];
+const stockProps = new Set(['staff', 'book', 'bag', 'coffee']);
+const anatomicalHeading = { profile:Math.PI/2, 'left-profile':-Math.PI/2, back:Math.PI, 'step-a':Math.PI/2, 'step-b':Math.PI/2 };
+
+function paintRestingArms(g, look, side, rear, step) {
+  const held = stockProps.has(look.prop) && !rear;
+  const palm = (x,y) => trace(g,`M${x} ${y-14} a14 14 0 1 1 0 28 a14 14 0 1 1 0 -28Z`,look.skin,5,look.ink);
+  const sleeve = path => trace(g,path,look.coat ?? look.skin,5,look.ink);
+  if (side) {
+    if (held) {
+      const x = 260+step*6;
+      sleeve(`M187 310 Q185 294 200 292 Q213 291 223 307 L${x} 330 L${x-12} 350 Q200 339 187 310Z`);
+      palm(x,342);
+    } else {
+      sleeve('M210 292 Q226 289 230 303 Q234 325 237 357 L213 362 Q207 336 203 315 Q200 301 210 292Z');
+      palm(225,368);
+    }
+    return;
+  }
+  sleeve('M129 292 Q147 289 148 309 Q147 337 132 364 L108 360 Q112 335 115 312 Q118 296 129 292Z');
+  palm(117,368);
+  if (held) {
+    sleeve('M254 292 Q269 290 276 304 L292 331 L272 352 Q256 334 246 317 Q240 299 254 292Z');
+    palm(288,342);
+  } else {
+    sleeve('M268 292 Q280 296 283 312 Q286 335 291 360 L268 364 Q253 337 251 310 Q250 289 268 292Z');
+    palm(283,369);
+  }
+}
 
 function fullCutout(look, pose) {
-  const side = pose !== 'front' && pose !== 'glance';
+  const rear = pose === 'back';
+  const side = !['front', 'glance', 'back'].includes(pose);
   const step = pose === 'step-a' ? 1 : pose === 'step-b' ? -1 : 0;
   const near = side ? 203 + step * 47 : 231;
   const far = side ? 177 - step * 48 : 167;
@@ -83,7 +113,7 @@ function fullCutout(look, pose) {
     const torso = side ? 'M161 270 Q130 317 137 383 Q181 408 235 401 Q252 360 234 294 L225 270Z'
       : 'M151 266 Q118 303 120 381 Q127 405 201 411 Q273 405 281 382 Q282 305 246 266Z';
     piece(torso, look.coat ?? stock, 6);
-    if (look.coat) {
+    if (look.coat && !rear) {
       piece(side ? 'M217 292 L233 306 Q251 352 230 402 L207 404 Q221 343 209 302Z'
         : 'M173 291 Q169 350 170 403 Q202 413 235 403 Q232 339 225 291Z', '#eee0bf');
       piece(side ? 'M151 301 Q135 335 146 378 L166 386 L179 301Z'
@@ -93,27 +123,35 @@ function fullCutout(look, pose) {
         piece('M' + x + ' ' + (y - 7) + ' a7 7 0 1 1 -.1 0Z', '#e2b258', 4);
       }
     }
+    if (rear && look.coat) {
+      piece('M153 315 Q187 329 244 314 L253 385 Q216 401 170 395Z', '#33251f38',0);
+      piece('M201 305 L201 395', 'transparent', 3);
+    }
     if (look.scarf) {
       piece(side ? 'M143 272 Q176 260 234 268 Q249 285 233 299 Q188 316 147 294Z'
         : 'M132 269 Q195 254 260 268 Q275 283 260 296 Q196 318 137 298Z', look.scarf, 6);
-      piece(side ? 'M188 295 Q209 308 204 342 Q188 344 178 327 L175 299Z'
-        : 'M219 295 Q242 314 239 351 Q223 353 213 339 L204 302Z', look.scarf);
+      piece(rear ? 'M155 290 Q164 303 149 347 L130 331 L137 300Z'
+        : side ? 'M188 295 Q209 308 204 342 Q188 344 178 327 L175 299Z'
+          : 'M219 295 Q242 314 239 351 Q223 353 213 339 L204 302Z', look.scarf);
     }
-    const handX = side ? 246 + step * 6 : 274;
-    piece('M' + handX + ' 327 a14 15 0 1 1 -.1 0Z', tone);
-    if (!side && !look.prop) piece('M125 327 a14 15 0 1 1 -.1 0Z', tone);
+    if (!look.detachedHands) paintRestingArms(g,look,side,rear,step);
     const head = side ? 'M119 178 Q112 116 177 102 Q240 89 262 151 Q267 177 272 186 L287 201 Q290 211 269 215 Q266 249 223 265 Q148 287 125 233 Q113 205 119 178Z'
       : 'M103 183 Q103 116 169 102 Q221 86 267 118 Q298 139 296 193 Q293 270 201 279 Q112 273 103 183Z';
     piece(head, tone, 7);
     if (look.hair) piece(side ? 'M119 173 Q109 113 168 101 Q226 82 256 131 L264 159 Q242 163 225 145 Q199 179 154 173 L135 210 Q119 211 119 173Z'
       : 'M101 171 Q100 109 165 99 Q222 82 272 121 Q296 137 298 175 Q276 184 252 153 Q229 185 198 153 Q172 183 143 157 Q127 176 101 171Z', look.hair, 6);
+    if (rear && look.hair) {
+      piece('M104 169 Q113 135 180 128 Q274 118 295 178 L291 221 Q286 259 259 271 Q252 259 241 274 Q226 261 216 275 Q193 262 183 274 Q177 265 160 272 Q125 254 111 218Z',look.hair,6);
+      piece('M122 184 Q149 228 154 247 Q169 228 158 190Z','#ffe3ad24',0);
+      piece('M203 176 Q222 230 210 254 Q239 238 230 190Z','#ffe3ad24',0);
+    }
     if (side && look.face) piece('M145 190 Q127 176 124 201 Q127 221 150 214 Q155 205 145 190Z', tone, 4);
     if (look.hat === 'wizard') {
       piece(side ? 'M109 138 Q131 54 194 48 Q253 42 278 104 Q259 97 244 121 Q289 117 304 137 Q312 157 263 163 Q166 173 114 157 Q96 153 109 138Z'
         : 'M105 132 Q117 65 175 48 Q249 28 271 95 Q249 88 239 121 Q302 119 310 141 Q309 165 249 167 Q138 176 93 152 Q79 142 105 132Z', look.hatColor ?? '#5b7951', 7);
       piece(side ? 'M123 128 Q192 138 248 120 L246 137 Q184 153 120 145Z'
         : 'M114 123 Q190 139 242 118 L239 138 Q179 156 112 142Z', '#bd7544');
-      piece(side ? 'M215 126 l19 -4 v17 l-19 4Z' : 'M163 129 l24 2 -1 20 -24 -1Z', '#e7b65d', 4);
+      if (!rear) piece(side ? 'M215 126 l19 -4 v17 l-19 4Z' : 'M163 129 l24 2 -1 20 -24 -1Z', '#e7b65d', 4);
     } else if (look.hat === 'beret') {
       piece(side ? 'M112 143 Q108 93 169 77 Q211 66 250 98 Q268 112 265 134 Q190 124 112 143Z'
         : 'M97 141 Q99 94 171 77 Q236 62 276 99 Q291 112 286 139 Q204 119 97 141Z', look.hatColor ?? '#5b7951', 7);
@@ -193,14 +231,26 @@ function faceCard(base, look, pose, expression, mouthOpen) {
 }
 
 // Render reference views and runtime cards from the same immutable look recipe.
+function mirrorCard(original) {
+  const flipped = document.createElement('canvas');
+  flipped.width = width; flipped.height = height;
+  const ctx = flipped.getContext('2d');
+  ctx.translate(width, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(original, 0, 0);
+  return flipped;
+}
+
 export function drawPaperActorCard(look = PAPER_BODY, pose = 'front', { blank = false, expression = 'happy', mouthOpen = false } = {}) {
   const actorLook = blank ? PAPER_BODY : { ...PAPER_BODY, ...look };
-  const base = fullCutout(actorLook, pose);
-  return actorLook.face ? faceCard(base, actorLook, pose, expression, mouthOpen) : base;
+  const modelPose = pose === 'left-profile' ? 'profile' : pose;
+  const base = fullCutout(actorLook, modelPose);
+  const art = actorLook.face && pose !== 'back' ? faceCard(base, actorLook, modelPose, expression, mouthOpen) : base;
+  return pose === 'left-profile' ? mirrorCard(art) : art;
 }
 
 // Build all cards once; update accepts a sample from samplePaperActing.
-export function createPaperActor(scene, look, { scale = 1, x = 0, y = 0, z = 0 } = {}) {
+export function createPaperActor(scene, look, { scale = 1, x = 0, y = 0, z = 0, camera } = {}) {
   const actorLook = { ...PAPER_BODY, ...look };
   const group = new THREE.Group();
   const turn = new THREE.Group();
@@ -208,21 +258,27 @@ export function createPaperActor(scene, look, { scale = 1, x = 0, y = 0, z = 0 }
   group.add(turn); turn.add(roll);
   group.position.set(x, y, z);
   scene?.add(group);
+  const poseArms = camera && !actorLook.detachedHands && !stockProps.has(actorLook.prop)
+    ? createPaperArms(group,actorLook,scale) : null;
+  if (poseArms) actorLook.detachedHands = true;
   const w = 1.62 * scale;
   const h = w * height / width;
   const thickness = .022 * scale;
   const deck = new Map();
   const kraft = new THREE.MeshStandardMaterial({ color: '#d9bc94', roughness: .96, side: THREE.DoubleSide });
   for (const pose of poseCards) {
-    const base = fullCutout(actorLook, pose);
-    const card = board(roll, base, w, h, 0, h * (426 / height - .5), 0);
-    const edge = new THREE.Mesh(paperThickness(base, w, h, thickness), kraft);
+    const modelPose = pose === 'left-profile' ? 'profile' : pose;
+    const base = fullCutout(actorLook, modelPose);
+    const silhouette = pose === 'left-profile' ? mirrorCard(base) : base;
+    const card = board(roll, silhouette, w, h, 0, h * (426 / height - .5), 0);
+    const edge = new THREE.Mesh(paperThickness(silhouette, w, h, thickness), kraft);
     card.add(edge);
     const faces = {};
     for (const expression of expressions) {
       faces[expression] = [false, true].map(mouthOpen => {
-        if (!actorLook.face) return card.material.map;
-        const tex = new THREE.CanvasTexture(faceCard(base, actorLook, pose, expression, mouthOpen));
+        if (!actorLook.face || pose === 'back') return card.material.map;
+        const face = faceCard(base, actorLook, modelPose, expression, mouthOpen);
+        const tex = new THREE.CanvasTexture(pose === 'left-profile' ? mirrorCard(face) : face);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = 8;
         return tex;
@@ -232,9 +288,9 @@ export function createPaperActor(scene, look, { scale = 1, x = 0, y = 0, z = 0 }
     deck.set(pose, { card, faces });
   }
   let shown = deck.get('front').card;
-  return {
+  const actor = {
     group,
-    update(t, { pose = 'front', turnY = 0, expression = 'happy', speaking = false, heading = 0 } = {}) {
+    update(t, { pose = 'front', turnY = 0, expression = 'happy', speaking = false, heading = 0, contacts } = {}) {
       const { card, faces } = deck.get(pose) || deck.get('front');
       shown.visible = false;
       card.visible = true;
@@ -245,6 +301,9 @@ export function createPaperActor(scene, look, { scale = 1, x = 0, y = 0, z = 0 }
       card.customDepthMaterial.map = tex;
       turn.rotation.y = heading + turnY;
       roll.rotation.z = .012 * Math.sin(t * 2.4) + (speaking ? .007 * Math.sin(t * 8.1) : 0);
+      poseArms?.(camera,turn.rotation.y,turnY,anatomicalHeading[pose] ?? 0,contacts);
     },
   };
+  if (poseArms) actor.update(0);
+  return actor;
 }

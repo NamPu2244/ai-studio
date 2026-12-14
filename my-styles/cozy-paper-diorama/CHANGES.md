@@ -5,6 +5,7 @@
 | 1–3, Materials | Full clay forms or an entirely flat paper world were explored | Cut-paper figures, vegetation and facades; dimensional folded/laminated props; continuous 3D terrain; authentic paper edges and practical shadowing |
 | 4, Speech | Kinetic subtitle used for all lines | Speaker-anchored paper bubble for dialogue, bottom subtitle for narrator, and speaker identity separate from voice selection |
 | 5, Acting | Front-facing cards with simple bobbing or generic flipping | Held pose cards; eye lead; edge-on handoff to a true side drawing; alternate steps; expression and mouth cues remain independent |
+| 5, Arms and hands | Sleeve cards splayed across the scarf | Coat-side resting pose, curved paper sleeves and round fingerless hands. Story props use world-space grip targets on the correct side of the object. |
 | 5, Weather | Atmosphere only implicit in sky light | Separate rain, breeze, gust and falling-leaf proofs; related real props and water show the force; wind, rain and leaf density can be specified separately |
 | 6, Stage | Quiet or empty skies | Small die-cut cloud layers; birds for morning; pale breaks after rain; indigo clouds, stars and moon for night |
 | 6, Framing | Uncontrolled oversaturation or excess softness | Readable faces and seams with real parallax, side lighting, selective shallow focus and clean sightlines |
